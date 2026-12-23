@@ -53,8 +53,8 @@ Bấm **X** là app ẩn xuống khay. Chuột phải biểu tượng ở khay �
 **Điện thoại Android** (để chia sẻ những gì bạn nghe / chơi trên điện thoại)
 
 1. Cài APK. Play Protect chặn thì: Play Store › ảnh đại diện › Play Protect › ⚙ › tạm tắt **Quét ứng dụng**, cài xong bật lại.
-2. Mở app, cấp 2 quyền theo nút trong app: **Truy cập thông báo** (nhạc / video) và **Truy cập dữ liệu sử dụng** (game, TikTok, Instagram). Bấm thêm **Không tối ưu pin**.
-3. Trên máy tính: trang **Nguồn** › bật **Điện thoại Android** › dán **mã kết nối** hiện trong app điện thoại › **Lưu**.
+2. Mở app, vào **Cài đặt** cấp 2 quyền: **Truy cập thông báo** (nhạc / video) và **Truy cập dữ liệu sử dụng** (game, TikTok, Instagram). Nên bật thêm **Chạy ngầm ổn định**.
+3. Trên máy tính: trang **Nguồn** › bật **Điện thoại Android** › dán **mã kết nối** ở trang **Kết nối** của app điện thoại › **Lưu**.
 
 > Trạng thái chỉ hiện khi máy tính đang mở Discord — đây là giới hạn của Discord.
 
@@ -71,4 +71,4 @@ Bấm **X** là app ẩn xuống khay. Chuột phải biểu tượng ở khay �
 
 ---
 
-<sub>Điện thoại gửi qua [ntfy.sh](https://ntfy.sh) bằng một mã riêng ngẫu nhiên — đừng đăng mã công khai. Tự build: `BUILD_EXE.bat`, `BUILD_APK.bat`. Tên cũ: YT Status.</sub>
+<sub>Điện thoại gửi qua [ntfy.sh](https://ntfy.sh) bằng một mã riêng ngẫu nhiên — đừng đăng mã công khai. Tên cũ: YT Status.</sub>

@@ -25,8 +25,8 @@ using System.Threading.Tasks;
 [assembly: System.Reflection.AssemblyTitle("Discord Mobile Status")]
 [assembly: System.Reflection.AssemblyProduct("Discord Mobile Status")]
 [assembly: System.Reflection.AssemblyDescription("Shows what you listen to, watch and play (YouTube, YouTube Music, mobile games) as your Discord status")]
-[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.1.0")]
 
 namespace DiscordMobileStatus
 {
@@ -493,7 +493,7 @@ namespace DiscordMobileStatus
     class Track
     {
         public string Title = "", Artist = "", Album = "", App = "ytmusic", MediaId = "", ArtUrl = "", Cover = "";
-        public long DurationMs, StartMs, ReceivedMs;
+        public long DurationMs, StartMs, ReceivedMs, SetMs;
         public bool Playing;
         public string Source = "phone";      // "phone" hoặc "pc"
         public bool IsSocial { get { return App == "tiktok" || App == "instagram"; } }
@@ -1498,6 +1498,7 @@ namespace DiscordMobileStatus
         Track pcTrack;        // từ trình duyệt trên PC
         string pcSocialApp;   // phiên lướt TikTok / Instagram trên PC: đếm giờ cả phiên, không theo từng video
         long pcSocialStart, pcSocialSeen;
+        long pcSeenStart;     // mốc bắt đầu tính được ở lần đọc trước: nhảy hẳn = tua, lệch dần = xem nhanh / chậm
         GameTrack game;       // game đang chơi trên điện thoại
         Track social;         // đang lướt TikTok / Instagram trên điện thoại
         bool replaying;       // đang đọc lại tin cũ lúc khởi động (bỏ qua tìm ảnh bìa)
@@ -1696,9 +1697,12 @@ namespace DiscordMobileStatus
                             pcSocialSeen = now;
                         }
                     }
+                    bool jumped = Math.Abs(pcSeenStart - start) >= 5000;
+                    pcSeenStart = start;
                     bool same = old != null && old.Title == i.Title && old.Artist == i.Artist && old.App == i.App
                                 && old.Playing == i.Playing && old.DurationMs == i.DurationMs
-                                && (!i.Playing || (shortVid ? old.StartMs == start : Math.Abs(old.StartMs - start) < 5000));   // TikTok lặp video -> không đếm lại
+                                && (!i.Playing || (shortVid ? old.StartMs == start          // TikTok lặp video -> không đếm lại
+                                    : Math.Abs(old.StartMs - start) < 5000 || !jumped && now - old.SetMs < 30000));       // lệch dần -> chỉnh lại tối đa 30 giây một lần
                     if (same)
                     {
                         if (old.Playing)
@@ -1719,6 +1723,7 @@ namespace DiscordMobileStatus
                     t.DurationMs = i.DurationMs;
                     t.StartMs = start;
                     t.ReceivedMs = now;
+                    t.SetMs = now;
                     bool newSong = old == null || old.Title != i.Title || old.Artist != i.Artist;
                     t.Cover = newSong ? "" : old.Cover;
                     lock (trackLock) pcTrack = t;

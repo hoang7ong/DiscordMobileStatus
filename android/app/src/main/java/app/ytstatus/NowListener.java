@@ -142,7 +142,7 @@ public class NowListener extends NotificationListenerService
             if (shown) Sender.sendStop(this);
             shown = false;
             lastSig = "STOP";
-            Sender.lastTrack = "";
+            Sender.lastSnap = null;
             return;
         }
 

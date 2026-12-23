@@ -28,6 +28,7 @@ final class GameWatcher {
     private static final long LEFT_POLL_MS = 10000;            // vừa rời game: kiểm tra dày hơn để ẩn đúng hạn
     private static final long ICON_KEEP_MS = 150 * 60 * 1000;  // ntfy giữ ảnh 3 giờ
 
+    static volatile String currentPkg = "", currentKind = "game";
     static volatile String current = "";      // tên game đang chia sẻ (cho màn hình chính)
     /** Bộ dò đang làm gì: "run" đang theo dõi, "perm" chờ quyền, "off" đã tắt, "" chưa chạy. */
     static volatile String state = "";
@@ -216,6 +217,8 @@ final class GameWatcher {
 
     private void send(boolean newGame) {
         lastBeat = System.currentTimeMillis();
+        currentPkg = gamePkg;
+        currentKind = gameKind;
         current = gameName;
         if (!"game".equals(gameKind)) {                        // TikTok / Instagram: không cần icon, PC dùng ảnh có sẵn
             Sender.sendSocial(c, gameKind, gameStart);

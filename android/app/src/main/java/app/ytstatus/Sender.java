@@ -32,7 +32,7 @@ final class Sender {
     });
 
     static volatile String lastStatus = null;   // null = chưa gửi gì
-    static volatile String lastTrack = "";
+    static volatile Snap lastSnap = null;       // bài đang hiện (cho màn hình chính); null = không có gì
 
     private Sender() {}
 
@@ -86,7 +86,7 @@ final class Sender {
             } catch (Exception e) {
                 err = Prefs.t(c, "Lỗi mạng: ", "Network error: ") + e.getMessage();
             }
-            lastTrack = s.title + (s.artist.isEmpty() ? "" : " — " + s.artist) + (s.playing ? "" : Prefs.t(c, "  (tạm dừng)", "  (paused)"));
+            lastSnap = s;
             lastStatus = err == null ? Prefs.t(c, "Đã gửi lúc ", "Sent at ") + clock() : err + " (" + clock() + ")";
             if (done != null) done.result(err == null, artUrl);
         });
@@ -201,7 +201,7 @@ final class Sender {
             } catch (Exception e) {
                 lastStatus = Prefs.t(c, "Lỗi mạng lúc ", "Network error at ") + clock() + ": " + e.getMessage();
             }
-            lastTrack = "";
+            lastSnap = null;
         });
     }
 

@@ -12,8 +12,8 @@ $Sdk     = Join-Path $Tools "android-sdk"
 $BT_VER  = "34.0.0"
 $API     = "34"
 $MIN_SDK = "24"
-$VersionName = "1.3.0"
-$VersionCode = "10300"
+$VersionName = "1.3.1"
+$VersionCode = "10301"
 
 function Step($t) { Write-Host ""; Write-Host "==> $t" -ForegroundColor Yellow }
 function Fail($t) { Write-Host "[LOI] $t" -ForegroundColor Red; exit 1 }

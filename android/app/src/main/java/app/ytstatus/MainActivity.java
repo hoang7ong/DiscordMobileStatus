@@ -1,16 +1,15 @@
 package app.ytstatus;
 
-import android.animation.LayoutTransition;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.StatusBarManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.res.ColorStateList;
-import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -24,31 +23,39 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.CompoundButton;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
 /**
- * Màn hình duy nhất, dựng bằng code (không XML, không thư viện) theo phong cách Once UI:
- * nền tối trung tính, khối bo góc, công tắc màu nhấn, khối con mở/thu gọn mượt (LayoutTransition).
+ * Bốn trang giống app trên máy tính: Trạng thái, Chia sẻ, Kết nối, Cài đặt; chuyển trang ở thanh dưới.
  *
  * Hiệu năng: chỉ làm mới mỗi 1,5 giây khi đang mở app (dừng hẳn khi rời app), và chỉ đổi chữ
- * khi nội dung thật sự khác -> không vẽ lại thừa.
+ * khi nội dung thật sự khác.
  */
 public class MainActivity extends Activity {
-    private static final int BG = 0xFF0E0F12, CARD = 0xFF17191D, LINE = 0xFF2A2D34, HI = 0xFF1E2025;
-    private static final int TEXT = 0xFFEDEEF0, MUTED = 0xFF9297A0, FAINT = 0xFF62676F;
-    private static final int BRAND = 0xFF5865F2, GREEN = 0xFF3BD671, RED = 0xFFF23F43, TRACK = 0xFF3A3D45;
+    private static final String REPO = "https://github.com/hoang7ong/DiscordMobileStatus";
 
     private final Handler h = new Handler(Looper.getMainLooper());
-    private TextView nowText, statusText, gameText, codeText, permState, usageState;
-    private Button permBtn, usageBtn;
-    private LinearLayout shareBody, gameBody;
-    private float dp;
+    private Ui ui;
+    private final ScrollView[] pages = new ScrollView[4];
+    private final LinearLayout[] tabs = new LinearLayout[4];
+    private int page;
+
+    private Ui.Toggle master, masterToo;       // cùng một công tắc, có ở hai trang
+    private Ui.Now now, game;
+    private Ui.Row rNeed, rMusic, rApps, rPick, rNotify, rUsage, rBattery, rServer;
+    private Ui.Row[] shared;
+    private Ui.Toggle games;
+    private TextView code;
 
     private final Runnable tick = new Runnable() {
         @Override public void run() { refresh(false); h.postDelayed(this, 1500); }
@@ -56,150 +63,51 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        dp = getResources().getDisplayMetrics().density;
-        getWindow().setStatusBarColor(BG);
-        getWindow().setNavigationBarColor(BG);
+        ui = new Ui(this);
+        getWindow().setStatusBarColor(Ui.BASE);
+        getWindow().setNavigationBarColor(Ui.BAR);
 
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(BG);
-        sv.setFillViewport(true);
-        sv.setVerticalScrollBarEnabled(false);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(px(18), px(24), px(18), px(28));
-        root.setLayoutTransition(smooth());
-        sv.addView(root);
-        setContentView(sv);
+        LinearLayout root = ui.box(true);
+        root.setBackgroundColor(Ui.BASE);
+        FrameLayout body = new FrameLayout(this);
+        root.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout bar = ui.box(false);
+        bar.setBackgroundColor(Ui.BAR);
+        root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.px(64)));
 
-        // ---- tiêu đề + chọn ngôn ngữ
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(label("Discord Mobile Status", 21, TEXT, true), weight(0));
-        Button lang = pill(Prefs.en(this) ? "Tiếng Việt" : "English");
-        lang.setOnClickListener(v -> {
-            Prefs.setEn(this, !Prefs.en(this));
-            ToggleTile.refresh(this);
-            recreate();
-        });
-        head.addView(lang, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(head);
-        TextView sub = label(tr("Nhạc, video và game trên điện thoại → trạng thái Discord.", "Music, videos and games on your phone → your Discord status."), 13, MUTED, false);
-        sub.setPadding(0, px(4), 0, px(16));
-        root.addView(sub);
+        String[] icons = { "ic_home", "ic_share", "ic_link", "ic_settings" };
+        String[] names = { tr("Trạng thái", "Status"), tr("Chia sẻ", "Sharing"), tr("Kết nối", "Connect"), tr("Cài đặt", "Settings") };
+        for (int i = 0; i < 4; i++) {
+            final int k = i;
+            LinearLayout list = ui.box(true);
+            list.setPadding(ui.px(16), ui.px(20), ui.px(16), ui.px(24));
+            list.addView(ui.text(names[i], 26, Ui.T1, true));
+            if (i == 0) buildStatus(list);
+            else if (i == 1) buildShare(list);
+            else if (i == 2) buildConnect(list);
+            else buildSettings(list);
+            pages[i] = new ScrollView(this);
+            pages[i].setVerticalScrollBarEnabled(false);
+            pages[i].addView(list);
+            body.addView(pages[i]);
+            tabs[i] = tab(icons[i], names[i]);
+            tabs[i].setOnClickListener(v -> go(k));
+            bar.addView(tabs[i], new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        }
+        setContentView(root);
+        go(b == null ? 0 : b.getInt("page", 0));
+    }
 
-        // ---- khối Đang gửi
-        LinearLayout now = card(tr("Đang gửi", "Sending"));
-        nowText = label("—", 16, TEXT, true);
-        now.addView(nowText);
-        statusText = label("", 12, MUTED, false);
-        statusText.setPadding(0, px(3), 0, 0);
-        now.addView(statusText);
-        gameText = label("", 14, TEXT, false);
-        gameText.setPadding(0, px(10), 0, 0);
-        now.addView(gameText);
-        Button resend = button(tr("Gửi lại ngay", "Resend now"), false);
-        resend.setOnClickListener(v -> {
-            if (!NowListener.forceSend()) toast(tr("Dịch vụ chưa chạy — cấp quyền ở khối Quyền.", "Service not running — grant the permission below."));
-        });
-        now.addView(resend, matchWrap(px(12)));
-        root.addView(now);
+    @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); b.putInt("page", page); }
 
-        // ---- khối Chia sẻ: công tắc chính, tắt thì ẩn hết bên dưới
-        LinearLayout share = card(tr("Chia sẻ", "Sharing"));
-        shareBody = vbox();
-        Switch master = toggle(tr("Chia sẻ lên Discord", "Share on Discord"), tr("Tắt để ẩn hết khỏi trạng thái Discord", "Turn off to hide everything"),
-                "enabled", Prefs.enabled(this), share);
-        master.setOnCheckedChangeListener((CompoundButton bb, boolean on) -> {
-            Prefs.put(this, "enabled", on);
-            ToggleTile.refresh(this);
-            shareBody.setVisibility(on ? View.VISIBLE : View.GONE);
-            refresh(true);
-        });
-        shareBody.addView(divider());
-        toggle("YouTube Music", tr("Đang nghe…", "Listening to…"), "ytmusic", Prefs.ytmusic(this), shareBody);
-        toggle("YouTube", tr("Đang xem…", "Watching…"), "youtube", Prefs.youtube(this), shareBody);
-        toggle("SoundCloud", tr("Đang nghe…", "Listening to…"), "soundcloud", Prefs.soundcloud(this), shareBody);
-        Switch gsw = toggle(tr("Game", "Games"), tr("Đang chơi… (tên game + thời gian)", "Playing… (game name + time)"),
-                "games", Prefs.games(this), shareBody);
-        gameBody = vbox();
-        Button pick = button(tr("Chọn game được chia sẻ…", "Choose which games to share…"), false);
-        pick.setOnClickListener(v -> pickGames());
-        gameBody.addView(pick, matchWrap(px(4)));
-        shareBody.addView(gameBody);
-        gsw.setOnCheckedChangeListener((CompoundButton bb, boolean on) -> {
-            Prefs.put(this, "games", on);
-            gameBody.setVisibility(on ? View.VISIBLE : View.GONE);
-            refresh(true);
-        });
-        shareBody.addView(divider());
-        toggle("TikTok", tr("Đang lướt TikTok (cần quyền xem app đang mở)", "Scrolling TikTok (needs usage access)"),
-                "tiktok", Prefs.tiktok(this), shareBody);
-        toggle("Instagram", tr("Hiện khi mở Instagram — kể cả lúc nhắn tin, không chỉ Reels", "Shows whenever Instagram is open — DMs too, not just Reels"),
-                "instagram", Prefs.instagram(this), shareBody);
-        gameBody.setVisibility(Prefs.games(this) ? View.VISIBLE : View.GONE);
-        share.addView(shareBody);
-        shareBody.setVisibility(Prefs.enabled(this) ? View.VISIBLE : View.GONE);
-        TextView qs = label(tr("Mẹo: thêm ô \"Discord Status\" vào cài đặt nhanh để bật/tắt bằng một chạm.",
-                "Tip: add the \"Discord Status\" quick-settings tile to toggle with one tap."), 12, FAINT, false);
-        qs.setPadding(0, px(10), 0, 0);
-        share.addView(qs);
-        root.addView(share);
-
-        // ---- khối Quyền
-        LinearLayout perm = card(tr("Quyền", "Permissions"));
-        permState = label("", 14, TEXT, false);
-        perm.addView(permState);
-        permBtn = button(tr("Mở cài đặt truy cập thông báo", "Open notification access settings"), true);
-        permBtn.setOnClickListener(v -> openListenerSettings());
-        perm.addView(permBtn, matchWrap(px(10)));
-        TextView hint = label(tr("Công tắc bị mờ (Android 13+): Cài đặt › Ứng dụng › Discord Mobile Status › ⋮ › \"Cho phép cài đặt bị hạn chế\".",
-                "Switch greyed out (Android 13+): Settings › Apps › Discord Mobile Status › ⋮ › \"Allow restricted settings\"."), 12, FAINT, false);
-        hint.setPadding(0, px(6), 0, 0);
-        perm.addView(hint);
-        perm.addView(divider());
-        usageState = label("", 14, TEXT, false);
-        perm.addView(usageState);
-        TextView uh = label(tr("Để biết game nào đang mở (giống Digital Wellbeing). Không đọc màn hình hay dữ liệu trong game.",
-                "To know which game is open (like Digital Wellbeing). Never reads the screen or in-game data."), 12, FAINT, false);
-        uh.setPadding(0, px(4), 0, 0);
-        perm.addView(uh);
-        usageBtn = button(tr("Mở cài đặt truy cập dữ liệu sử dụng", "Open usage access settings"), true);
-        usageBtn.setOnClickListener(v -> openUsageSettings());
-        perm.addView(usageBtn, matchWrap(px(10)));
-        Button battery = button(tr("Không tối ưu pin (chạy ngầm ổn định)", "Disable battery optimization"), false);
-        battery.setOnClickListener(v -> askBattery());
-        perm.addView(battery, matchWrap(px(8)));
-        root.addView(perm);
-
-        // ---- khối Mã
-        LinearLayout code = card(tr("Mã — nhập vào máy tính", "Code — enter it on your PC"));
-        codeText = label(Prefs.channel(this), 23, TEXT, true);
-        codeText.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        codeText.setGravity(Gravity.CENTER);
-        codeText.setPadding(0, px(8), 0, px(8));
-        code.addView(codeText, matchWrap(0));
-        TextView ch = label(tr("Mã riêng để máy tính nhận từ điện thoại. Đừng đăng công khai.",
-                "Your private code for the PC app. Don't post it publicly."), 12, FAINT, false);
-        code.addView(ch);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        Button copy = button(tr("Sao chép", "Copy"), true);
-        copy.setOnClickListener(v -> copyCode());
-        Button send = button(tr("Gửi sang máy tính", "Send to PC"), false);
-        send.setOnClickListener(v -> shareCode());
-        row.addView(copy, weight(0));
-        row.addView(send, weight(px(8)));
-        code.addView(row, matchWrap(px(12)));
-        Button adv = button(tr("Đổi mã / đổi server…", "Change code / server…"), false);
-        adv.setOnClickListener(v -> advanced());
-        code.addView(adv, matchWrap(px(8)));
-        root.addView(code);
+    @Override public void onBackPressed() {
+        if (page != 0) go(0);
+        else super.onBackPressed();
     }
 
     @Override protected void onResume() {
         super.onResume();
-        if (listenerAllowed() && !NowListener.connected && Build.VERSION.SDK_INT >= 24) {
+        if (listenerAllowed() && !NowListener.connected) {
             try { NotificationListenerService.requestRebind(new ComponentName(this, NowListener.class)); } catch (Exception ignored) {}
         }
         refresh(true);                  // kiểm tra quyền ngay (vừa cấp xong trong Cài đặt)
@@ -212,87 +120,266 @@ public class MainActivity extends Activity {
         super.onPause();
     }
 
-    /** Làm mới chữ trên màn hình. fresh=true: kiểm tra quyền ngay (không dùng kết quả nhớ). */
+    private LinearLayout tab(String icon, String name) {
+        LinearLayout t = ui.box(true);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(Ui.press(null, 0));
+        ImageView im = new ImageView(this);
+        im.setImageDrawable(ui.drawable(icon));
+        t.addView(im, new LinearLayout.LayoutParams(ui.px(24), ui.px(24)));
+        TextView s = ui.text(name, 12, Ui.T2, false);
+        s.setPadding(0, ui.px(4), 0, 0);
+        t.addView(s, Ui.wrap());
+        t.setContentDescription(name);
+        return t;
+    }
+
+    private void go(int k) {
+        page = k;
+        for (int i = 0; i < 4; i++) {
+            Ui.show(pages[i], i == k);
+            int c = i == k ? ui.accent : Ui.T2;
+            ((ImageView) tabs[i].getChildAt(0)).setImageTintList(ColorStateList.valueOf(c));
+            ((TextView) tabs[i].getChildAt(1)).setTextColor(c);
+            tabs[i].setSelected(i == k);
+        }
+    }
+
+    // ------------------------------------------------------------- bốn trang
+    private Ui.Toggle masterRow(LinearLayout list) {
+        Ui.Toggle t = ui.toggle(Prefs.enabled(this));
+        t.setOnCheckedChangeListener((v, on) -> {
+            if (on == Prefs.enabled(this)) return;
+            Prefs.put(this, "enabled", on);
+            ToggleTile.refresh(this);
+            refresh(true);
+        });
+        list.addView(ui.new Row("ic_send", tr("Chia sẻ lên Discord", "Share on Discord"), "", t), ui.wide(16));
+        return t;
+    }
+
+    private void buildStatus(LinearLayout list) {
+        master = masterRow(list);
+        now = ui.new Now();
+        list.addView(now, ui.wide(8));
+        game = ui.new Now();
+        list.addView(game, ui.wide(8));
+        rNeed = ui.new Row("ic_bell", tr("Cần cấp quyền", "Permission needed"), tr("Để nhận nhạc và video đang phát", "To detect music and videos"),
+                ui.button(tr("Cấp quyền", "Allow"), true, this::openListenerSettings));
+        list.addView(rNeed, ui.wide(8));
+        rMusic = ui.new Row("ic_note", tr("Nhạc và video", "Music and videos"), " ", null);
+        list.addView(rMusic, ui.wide(8));
+        rApps = ui.new Row("ic_apps", tr("Game, TikTok, Instagram", "Games, TikTok, Instagram"), " ", null);
+        list.addView(rApps, ui.wide(4));
+        list.addView(ui.new Row("ic_refresh", tr("Gửi lại sang máy tính", "Resend to PC"), "", ui.button(tr("Gửi", "Send"), false, () -> {
+            if (NowListener.forceSend()) toast(tr("Đã gửi lại", "Sent again"));
+            else toast(tr("Cần cấp quyền truy cập thông báo", "Notification access is needed"));
+        })), ui.wide(4));
+    }
+
+    private Ui.Row shareRow(LinearLayout list, String logo, String name, String about, String key, boolean on) {
+        Ui.Toggle t = ui.toggle(on);
+        t.setOnCheckedChangeListener((v, c) -> { Prefs.put(this, key, c); refresh(true); });
+        Ui.Row r = ui.new Row(logo, name, about, t);
+        list.addView(r, ui.wide(4));
+        return r;
+    }
+
+    private void buildShare(LinearLayout list) {
+        masterToo = masterRow(list);
+        Ui.Row g;
+        shared = new Ui.Row[] {
+                shareRow(list, "logo_ytmusic", "YouTube Music", "", "ytmusic", Prefs.ytmusic(this)),
+                shareRow(list, "logo_youtube", "YouTube", "", "youtube", Prefs.youtube(this)),
+                shareRow(list, "logo_soundcloud", "SoundCloud", "", "soundcloud", Prefs.soundcloud(this)),
+                shareRow(list, "logo_tiktok", "TikTok", tr("Khi đang mở TikTok", "While TikTok is open"), "tiktok", Prefs.tiktok(this)),
+                shareRow(list, "logo_instagram", "Instagram", tr("Khi đang mở Instagram, kể cả nhắn tin", "While Instagram is open, including messages"),
+                        "instagram", Prefs.instagram(this)),
+                g = shareRow(list, "logo_game", "Game", tr("Tên game và thời gian chơi", "Game name and play time"), "games", Prefs.games(this)),
+        };
+        games = (Ui.Toggle) g.tail;
+        rPick = ui.new Row("ic_list", tr("Game được chia sẻ", "Shared games"), "", ui.button(tr("Chọn", "Choose"), false, this::pickGames));
+        list.addView(rPick, ui.wide(4));
+    }
+
+    private void buildConnect(LinearLayout list) {
+        LinearLayout card = ui.box(true);
+        card.setBackground(Ui.box(Ui.CARD, ui.px(8)));
+        card.setPadding(ui.px(16), ui.px(18), ui.px(16), ui.px(16));
+        card.addView(ui.text(tr("Mã kết nối", "Pairing code"), 13, Ui.T2, false));
+        code = ui.text(Prefs.channel(this), 22, Ui.T1, false);
+        code.setTypeface(Typeface.MONOSPACE);
+        code.setPadding(0, ui.px(6), 0, ui.px(6));
+        code.setTextIsSelectable(true);
+        card.addView(code);
+        card.addView(ui.text(tr("Nhập mã này ở trang Nguồn của app trên máy tính. Không đăng mã công khai.",
+                "Enter this code on the Sources page of the PC app. Do not post it publicly."), 13, Ui.T2, false));
+        LinearLayout row = ui.box(false);
+        row.addView(ui.button(tr("Sao chép", "Copy"), true, this::copyCode), ui.share(0));
+        row.addView(ui.button(tr("Gửi qua app khác", "Send via app"), false, this::shareCode), ui.share(8));
+        card.addView(row, ui.wide(14));
+        list.addView(card, ui.wide(16));
+        list.addView(ui.new Row("ic_key", tr("Tạo mã mới", "New code"), tr("Máy tính phải nhập lại mã", "The PC must enter it again"),
+                ui.button(tr("Tạo", "Create"), false, this::newCode)), ui.wide(8));
+        rServer = ui.new Row("ic_server", tr("Máy chủ trung gian", "Relay server"), " ", ui.button(tr("Đổi", "Change"), false, this::editServer));
+        list.addView(rServer, ui.wide(4));
+    }
+
+    private void buildSettings(LinearLayout list) {
+        String open = tr("Mở", "Open");
+        rNotify = ui.new Row("ic_bell", tr("Truy cập thông báo", "Notification access"), " ", ui.button(open, false, this::openListenerSettings));
+        list.addView(rNotify, ui.wide(16));
+        rUsage = ui.new Row("ic_apps", tr("Truy cập dữ liệu sử dụng", "Usage access"), " ", ui.button(open, false, this::openUsageSettings));
+        list.addView(rUsage, ui.wide(4));
+        rBattery = ui.new Row("ic_battery", tr("Chạy ngầm ổn định", "Stay active in background"), " ", ui.button(open, false, this::askBattery));
+        list.addView(rBattery, ui.wide(4));
+        View add = Build.VERSION.SDK_INT >= 33 ? ui.button(tr("Thêm", "Add"), false, this::addTile) : null;
+        list.addView(ui.new Row("ic_tiles", tr("Ô cài đặt nhanh", "Quick settings tile"), tr("Bật hoặc tắt chia sẻ bằng một chạm", "Turn sharing on or off with one tap"), add), ui.wide(8));
+        list.addView(ui.new Row("ic_globe", tr("Ngôn ngữ", "Language"), Prefs.en(this) ? "English" : "Tiếng Việt", ui.button(tr("Đổi", "Change"), false, this::pickLang)), ui.wide(4));
+        String v = "";
+        try { v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) {}
+        list.addView(ui.new Row("ic_info", "Discord Mobile Status", tr("Phiên bản ", "Version ") + v, ui.button("GitHub", false, () -> openLink(REPO))), ui.wide(4));
+    }
+
+    // ------------------------------------------------------------- làm mới
+    /** fresh = true: kiểm tra quyền ngay (không dùng kết quả nhớ). */
     private void refresh(boolean fresh) {
-        boolean ok = listenerAllowed();
-        set(permState, ok ? (NowListener.connected ? tr("● Truy cập thông báo: đã cấp, đang chạy ngầm", "● Notification access: granted, running")
-                : tr("● Truy cập thông báo: đã cấp, đang khởi động…", "● Notification access: granted, starting…"))
-                : tr("● Chưa cấp truy cập thông báo", "● Notification access not granted"), ok ? GREEN : RED);
-        vis(permBtn, !ok);
-        boolean ua = Games.hasUsageAccess(this, fresh);
-        set(usageState, ua ? tr("● Xem game đang mở: đã cấp", "● Game detection: allowed")
-                : tr("● Xem game đang mở: chưa cấp (tuỳ chọn)", "● Game detection: not allowed (optional)"), ua ? GREEN : MUTED);
-        vis(usageBtn, !ua);
+        boolean on = Prefs.enabled(this), notify = listenerAllowed(), usage = Games.hasUsageAccess(this, fresh);
+        if (master.isChecked() != on) master.setChecked(on);              // vừa bật / tắt ở trang kia hoặc ở ô cài đặt nhanh
+        if (masterToo.isChecked() != on) masterToo.setChecked(on);
+        for (Ui.Row r : shared) r.enable(on);
+        rPick.enable(on);
+        Ui.show(rPick, games.isChecked());
+        Ui.show(rNeed, !notify);
 
-        String t = Sender.lastTrack;
-        if (!Prefs.enabled(this)) t = tr("Đang tắt chia sẻ", "Sharing is off");
-        set(nowText, t == null || t.isEmpty() ? tr("Không phát gì", "Nothing playing") : t, TEXT);
-        set(statusText, Sender.lastStatus == null ? tr("Chưa gửi gì.", "Nothing sent yet.") : Sender.lastStatus, MUTED);
-        String g = GameWatcher.current;
-        String st = GameWatcher.state;
-        String gl;
-        boolean playing = g != null && !g.isEmpty();
-        if (!Prefs.watchApps(this) || !Prefs.enabled(this)) gl = tr("Game / TikTok / Instagram: đang tắt", "Games / TikTok / Instagram: off");
-        else if (!ua) gl = tr("Game / TikTok / Instagram: chưa cấp quyền xem app đang mở", "Games / TikTok / Instagram: usage access not granted");
-        else if (!listenerAllowed() || "".equals(st)) gl = tr("Chưa chạy — cần quyền truy cập thông báo", "Not running — needs notification access");
-        else if (playing) gl = ("TikTok".equals(g) || "Instagram".equals(g) ? tr("Đang lướt: ", "Scrolling: ") : tr("Đang chơi: ", "Playing: ")) + g;
-        else gl = tr("Đang theo dõi, chưa mở game / TikTok / Instagram", "Watching, no game / TikTok / Instagram open");
-        String gs = Sender.lastGameStatus;
-        if (playing && gs != null) gl += "\n" + gs;          // "Đã gửi lúc …" hoặc lỗi mạng / hết lượt
-        set(gameText, gl, playing ? GREEN : MUTED);
+        // nhạc / video
+        Sender.Snap s = Sender.lastSnap;
+        String sent = Sender.lastStatus == null ? "" : Sender.lastStatus;
+        if (!on) now.put("ic_note", "", tr("Đang tắt chia sẻ", "Sharing is off"), tr("Bạn bè không thấy gì trên Discord", "Friends see nothing on Discord"), "");
+        else if (s == null) now.put("ic_note", "", tr("Không phát gì", "Nothing playing"), tr("Phát nhạc hoặc video để chia sẻ", "Play music or a video to share it"), "");
+        else {
+            boolean yt = "youtube".equals(s.app);
+            String app = yt ? "YouTube" : "soundcloud".equals(s.app) ? "SoundCloud" : "YouTube Music";
+            String kind = !s.playing ? tr("Tạm dừng · ", "Paused · ") : yt ? tr("Đang xem ", "Watching ") : tr("Đang nghe ", "Listening to ");
+            now.put("logo_" + s.app, kind + app, s.title, s.artist, sent);
+        }
+        line(rMusic, !notify ? tr("Chưa cấp quyền", "Not allowed") : !NowListener.connected ? tr("Đang khởi động", "Starting")
+                : on ? tr("Đang theo dõi", "Watching for playback") : tr("Đang tắt", "Off"), !notify ? Ui.RED : on && NowListener.connected ? Ui.GREEN : Ui.T3);
+
+        // game / TikTok / Instagram
+        String g = GameWatcher.current, kind = GameWatcher.currentKind, pkg = GameWatcher.currentPkg;
+        boolean playing = on && g != null && !g.isEmpty();
+        Ui.show(game, playing);
+        if (playing) {
+            boolean social = !"game".equals(kind);
+            game.put(social ? "logo_" + kind : "app:" + pkg, social ? tr("Đang lướt", "Scrolling") : tr("Đang chơi", "Playing"), g, "",
+                    Sender.lastGameStatus == null ? "" : Sender.lastGameStatus);
+        }
+        boolean want = on && Prefs.watchApps(this);
+        String st; int c = Ui.T3;
+        if (!want) st = tr("Đang tắt", "Off");
+        else if (!usage) { st = tr("Chưa cấp quyền truy cập dữ liệu sử dụng", "Usage access not allowed"); c = Ui.RED; }
+        else if (!notify || GameWatcher.state.isEmpty()) st = tr("Chờ quyền truy cập thông báo", "Waiting for notification access");
+        else { st = tr("Đang theo dõi", "Watching for apps"); c = Ui.GREEN; }
+        line(rApps, st, c);
+
+        // kết nối, cài đặt
+        line(rServer, Uri.parse(Prefs.server(this)).getAuthority(), Ui.T2);
+        String no = tr("Chưa cấp", "Not allowed"), yes = tr("Đã cấp", "Allowed");
+        String blocked = Build.VERSION.SDK_INT >= 33 ? tr(". Nếu bị mờ: Cài đặt › Ứng dụng › Discord Mobile Status › ⋮ › Cho phép cài đặt bị hạn chế.",
+                ". If greyed out: Settings › Apps › Discord Mobile Status › ⋮ › Allow restricted settings.") : "";
+        line(rNotify, notify ? yes : no + blocked, notify ? Ui.GREEN : Ui.RED);
+        line(rUsage, usage ? yes : tr("Chưa cấp. Cần cho game, TikTok, Instagram.", "Not allowed. Needed for games, TikTok and Instagram."), usage ? Ui.GREEN : Ui.T2);
+        boolean free = batteryFree();
+        line(rBattery, free ? tr("Đã tắt tối ưu pin", "Battery optimization is off") : tr("Nên tắt tối ưu pin cho app này", "Turn off battery optimization for this app"),
+                free ? Ui.GREEN : Ui.T2);
     }
 
-    /** Chỉ đổi chữ / màu khi khác (tránh đo + vẽ lại thừa). */
-    private static void set(TextView v, String s, int color) {
-        if (!s.contentEquals(v.getText())) v.setText(s);
-        if (v.getCurrentTextColor() != color) v.setTextColor(color);
+    private static void line(Ui.Row r, String s, int color) {
+        Ui.set(r.desc, s);
+        Ui.color(r.desc, color);
     }
 
-    private static void vis(View v, boolean show) {
-        int want = show ? View.VISIBLE : View.GONE;
-        if (v.getVisibility() != want) v.setVisibility(want);
-    }
-
+    // ------------------------------------------------------------- việc của các nút
     private void copyCode() {
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         cm.setPrimaryClip(ClipData.newPlainText("Discord Mobile Status", Prefs.channel(this)));
-        toast(tr("Đã sao chép mã.", "Code copied."));
+        toast(tr("Đã sao chép mã", "Code copied"));
     }
 
     private void shareCode() {
         Intent i = new Intent(Intent.ACTION_SEND);
         i.setType("text/plain");
         i.putExtra(Intent.EXTRA_TEXT, Prefs.channel(this));
-        startActivity(Intent.createChooser(i, tr("Gửi mã sang máy tính (Zalo, email…)", "Send the code to your PC (email, chat…)")));
+        startActivity(Intent.createChooser(i, tr("Gửi mã sang máy tính", "Send the code to your PC")));
     }
 
-    private void advanced() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(px(20), px(8), px(20), 0);
-        box.addView(label(tr("Server (để trống = ntfy.sh). Chỉ đổi nếu bạn tự dựng server ntfy riêng.",
-                "Server (empty = ntfy.sh). Only change it if you run your own ntfy server."), 13, MUTED, false));
-        EditText srv = new EditText(this);
-        srv.setHint(Prefs.DEFAULT_SERVER);
-        srv.setSingleLine(true);
-        srv.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
-        srv.setText(Prefs.server(this));
-        box.addView(srv, matchWrap(px(8)));
+    private void newCode() {
         new AlertDialog.Builder(this)
-                .setTitle(tr("Nâng cao", "Advanced"))
-                .setView(box)
-                .setPositiveButton(tr("Lưu", "Save"), (d, w) -> {
-                    Prefs.put(this, "server", srv.getText().toString());
+                .setTitle(tr("Tạo mã mới?", "Create a new code?"))
+                .setMessage(tr("Mã cũ ngừng hoạt động. Máy tính chỉ nhận lại sau khi bạn nhập mã mới.",
+                        "The old code stops working. Your PC receives again only after you enter the new code."))
+                .setPositiveButton(tr("Tạo", "Create"), (d, w) -> {
+                    code.setText(Prefs.newChannel(this));
                     NowListener.forceSend();
-                    toast(tr("Đã lưu.", "Saved."));
-                })
-                .setNeutralButton(tr("Tạo mã mới", "New code"), (d, w) -> {
-                    codeText.setText(Prefs.newChannel(this));
-                    NowListener.forceSend();
-                    toast(tr("Đã tạo mã mới — nhập lại vào máy tính.", "New code created — enter it on your PC again."));
+                    toast(tr("Đã tạo mã mới", "New code created"));
                 })
                 .setNegativeButton(tr("Huỷ", "Cancel"), null)
                 .show();
+    }
+
+    private void editServer() {
+        LinearLayout box = ui.box(true);
+        box.setPadding(ui.px(24), ui.px(8), ui.px(24), 0);
+        box.addView(ui.text(tr("Chỉ đổi nếu bạn tự dựng máy chủ ntfy. Để trống là ntfy.sh. Máy tính phải dùng cùng máy chủ.",
+                "Only change this if you run your own ntfy server. Leave empty for ntfy.sh. The PC must use the same server."), 14, Ui.T2, false));
+        EditText e = new EditText(this);
+        e.setHint(Prefs.DEFAULT_SERVER);
+        e.setSingleLine(true);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        String s = Prefs.server(this);
+        e.setText(s.equals(Prefs.DEFAULT_SERVER) ? "" : s);
+        box.addView(e, ui.wide(8));
+        new AlertDialog.Builder(this)
+                .setTitle(tr("Máy chủ trung gian", "Relay server"))
+                .setView(box)
+                .setPositiveButton(tr("Lưu", "Save"), (d, w) -> {
+                    Prefs.put(this, "server", e.getText().toString());
+                    NowListener.forceSend();
+                    refresh(false);
+                })
+                .setNegativeButton(tr("Huỷ", "Cancel"), null)
+                .show();
+    }
+
+    private void pickLang() {
+        new AlertDialog.Builder(this)
+                .setTitle(tr("Ngôn ngữ", "Language"))
+                .setSingleChoiceItems(new String[] { "Tiếng Việt", "English" }, Prefs.en(this) ? 1 : 0, (d, i) -> {
+                    d.dismiss();
+                    if ((i == 1) == Prefs.en(this)) return;
+                    Prefs.setEn(this, i == 1);
+                    ToggleTile.refresh(this);
+                    recreate();
+                })
+                .show();
+    }
+
+    private void addTile() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        StatusBarManager sb = (StatusBarManager) getSystemService(STATUS_BAR_SERVICE);
+        int id = getResources().getIdentifier("ic_tile", "drawable", getPackageName());
+        try {
+            sb.requestAddTileService(new ComponentName(this, ToggleTile.class), "Discord Status", Icon.createWithResource(this, id), getMainExecutor(), r -> {
+                if (r == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) toast(tr("Ô này đã có sẵn", "The tile is already there"));
+            });
+        } catch (Exception e) {
+            toast(tr("Máy này không cho thêm tự động", "This phone does not allow adding it automatically"));
+        }
+    }
+
+    private void openLink(String url) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception e) { toast(url); }
     }
 
     private boolean listenerAllowed() {
@@ -323,35 +410,48 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean batteryFree() {
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+    }
+
+    private void askBattery() {
+        try {
+            if (batteryFree()) startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            else startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); } catch (Exception ignored) {}
+        }
+    }
+
     /** Danh sách app: game (tự nhận) bật sẵn, app khác tắt sẵn; tick để chia sẻ. Đọc danh sách trên luồng nền. */
     private void pickGames() {
-        toast(tr("Đang lấy danh sách app…", "Loading apps…"));
+        Button b = (Button) rPick.tail;
+        b.setEnabled(false);
         Thread th = new Thread(() -> {
-            final java.util.List<Games.App> apps = Games.launcherApps(this);
+            final List<Games.App> apps = Games.launcherApps(this);
             h.post(() -> {
-                if (isFinishing()) return;
-                final java.util.Set<String> off = Games.off(this);
-                final java.util.Set<String> extra = Games.extra(this);
+                b.setEnabled(true);
+                if (isFinishing() || isDestroyed()) return;
+                final Set<String> off = Games.off(this), extra = Games.extra(this);
                 String[] names = new String[apps.size()];
                 boolean[] checked = new boolean[apps.size()];
                 for (int i = 0; i < apps.size(); i++) {
                     Games.App a = apps.get(i);
-                    names[i] = a.label + (a.game ? "  🎮" : "");
+                    names[i] = a.label;
                     checked[i] = a.game ? !off.contains(a.pkg) : extra.contains(a.pkg);
                 }
                 new AlertDialog.Builder(this)
-                        .setTitle(tr("Chia sẻ những app nào", "Share which apps"))
+                        .setTitle(tr("Game được chia sẻ", "Shared games"))
                         .setMultiChoiceItems(names, checked, (d, which, on) -> checked[which] = on)
                         .setPositiveButton(tr("Lưu", "Save"), (d, w) -> {
-                            java.util.Set<String> newOff = new java.util.HashSet<>();
-                            java.util.Set<String> newExtra = new java.util.HashSet<>();
+                            Set<String> newOff = new HashSet<>(), newExtra = new HashSet<>();
                             for (int i = 0; i < apps.size(); i++) {
                                 Games.App a = apps.get(i);
                                 if (a.game && !checked[i]) newOff.add(a.pkg);
                                 if (!a.game && checked[i]) newExtra.add(a.pkg);
                             }
                             Prefs.sp(this).edit().putStringSet("game_off", newOff).putStringSet("game_extra", newExtra).apply();
-                            toast(tr("Đã lưu.", "Saved."));
                         })
                         .setNegativeButton(tr("Huỷ", "Cancel"), null)
                         .show();
@@ -361,149 +461,7 @@ public class MainActivity extends Activity {
         th.start();
     }
 
-    private void askBattery() {
-        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-        if (pm != null && pm.isIgnoringBatteryOptimizations(getPackageName())) {
-            toast(tr("Đã tắt tối ưu pin cho app rồi.", "Battery optimization is already off for this app."));
-            return;
-        }
-        try {
-            Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
-            i.setData(Uri.parse("package:" + getPackageName()));
-            startActivity(i);
-        } catch (Exception e) {
-            startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
-        }
-    }
-
-    // ------------------------------------------------------------- dựng giao diện
-    private int px(int v) { return Math.round(v * dp); }
-
     private String tr(String vi, String en) { return Prefs.t(this, vi, en); }
-
-    /** Hiệu ứng mở / thu gọn mượt khi một khối con hiện ra hoặc ẩn đi. */
-    private static LayoutTransition smooth() {
-        LayoutTransition lt = new LayoutTransition();
-        lt.enableTransitionType(LayoutTransition.CHANGING);
-        lt.setDuration(180);
-        return lt;
-    }
-
-    private TextView label(String s, int sp, int color, boolean bold) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(sp);
-        t.setTextColor(color);
-        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setLineSpacing(0, 1.15f);
-        return t;
-    }
-
-    private LinearLayout vbox() {
-        LinearLayout v = new LinearLayout(this);
-        v.setOrientation(LinearLayout.VERTICAL);
-        v.setLayoutTransition(smooth());
-        return v;
-    }
-
-    /** Khối: nền tối hơn trang, viền mảnh, bo góc 18, tiêu đề chữ nhỏ in hoa. */
-    private LinearLayout card(String caption) {
-        LinearLayout c = vbox();
-        c.setPadding(px(16), px(14), px(16), px(16));
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(CARD);
-        g.setCornerRadius(px(18));
-        g.setStroke(px(1), LINE);
-        c.setBackground(g);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = px(12);
-        c.setLayoutParams(lp);
-        TextView t = label(caption.toUpperCase(java.util.Locale.ROOT), 11, MUTED, true);
-        t.setLetterSpacing(0.08f);
-        t.setPadding(0, 0, 0, px(10));
-        c.addView(t);
-        return c;
-    }
-
-    private View divider() {
-        View v = new View(this);
-        v.setBackgroundColor(LINE);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, px(1) / 2 + 1));
-        lp.topMargin = px(8);
-        lp.bottomMargin = px(8);
-        v.setLayoutParams(lp);
-        return v;
-    }
-
-    private Button button(String s, boolean primary) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setAllCaps(false);
-        b.setTextSize(15);
-        b.setTextColor(primary ? Color.WHITE : TEXT);
-        b.setGravity(Gravity.CENTER);       // chữ căn giữa tuyệt đối
-        b.setIncludeFontPadding(false);
-        b.setMinHeight(px(46));
-        b.setMinimumHeight(px(46));
-        b.setPadding(px(12), 0, px(12), 0);
-        b.setStateListAnimator(null);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(primary ? BRAND : HI);
-        g.setCornerRadius(px(12));
-        if (!primary) g.setStroke(px(1), LINE);
-        b.setBackground(g);
-        return b;
-    }
-
-    /** Nút viên thuốc nhỏ (chọn ngôn ngữ). */
-    private Button pill(String s) {
-        Button b = button(s, false);
-        b.setTextSize(13);
-        b.setMinHeight(px(34));
-        b.setMinimumHeight(px(34));
-        b.setPadding(px(14), 0, px(14), 0);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(CARD);
-        g.setCornerRadius(px(17));
-        g.setStroke(px(1), LINE);
-        b.setBackground(g);
-        return b;
-    }
-
-    /** Hàng công tắc: tiêu đề + mô tả nhỏ. Mặc định lưu ngay vào key; listener riêng thì gán đè sau. */
-    private Switch toggle(String title, String desc, String key, boolean value, LinearLayout parent) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, px(6), 0, px(6));
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        texts.addView(label(title, 15, TEXT, false));
-        if (desc != null) texts.addView(label(desc, 12, MUTED, false));
-        row.addView(texts, weight(0));
-        Switch s = new Switch(this);
-        s.setChecked(value);
-        int[][] states = { { android.R.attr.state_checked }, {} };
-        s.setThumbTintList(new ColorStateList(states, new int[] { Color.WHITE, 0xFFC9CCD2 }));
-        s.setTrackTintList(new ColorStateList(states, new int[] { BRAND, TRACK }));
-        s.setOnCheckedChangeListener((CompoundButton b, boolean on) -> Prefs.put(this, key, on));
-        row.addView(s, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        row.setOnClickListener(v -> s.toggle());        // bấm cả hàng cũng bật/tắt
-        parent.addView(row, matchWrap(0));
-        return s;
-    }
-
-    private LinearLayout.LayoutParams matchWrap(int top) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = top;
-        return lp;
-    }
-
-    private LinearLayout.LayoutParams weight(int left) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp.leftMargin = left;
-        return lp;
-    }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
 }

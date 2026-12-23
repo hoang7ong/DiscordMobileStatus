@@ -53,8 +53,8 @@ Clicking **X** hides it to the tray. Right-click the tray icon for quick toggles
 **Android phone** (to share what you listen to / play on the phone)
 
 1. Install the APK. If Play Protect blocks it: Play Store › your avatar › Play Protect › ⚙ › temporarily turn off **Scan apps**, install, turn it back on.
-2. Open the app and grant the 2 permissions using its buttons: **Notification access** (music / video) and **Usage access** (games, TikTok, Instagram). Also tap **Disable battery optimization**.
-3. On the PC: **Sources** page › turn on **Android phone** › paste the **pairing code** shown in the phone app › **Save**.
+2. Open the app and grant 2 permissions in **Settings**: **Notification access** (music / video) and **Usage access** (games, TikTok, Instagram). Turning on **Stay active in background** is recommended.
+3. On the PC: **Sources** page › turn on **Android phone** › paste the **pairing code** from the **Connect** page of the phone app › **Save**.
 
 > The status only shows while Discord is open on your PC — that's a Discord limitation.
 
@@ -71,4 +71,4 @@ Clicking **X** hides it to the tray. Right-click the tray icon for quick toggles
 
 ---
 
-<sub>The phone sends through [ntfy.sh](https://ntfy.sh) using a random private code — don't post it publicly. Build yourself: `BUILD_EXE.bat`, `BUILD_APK.bat`. Formerly: YT Status.</sub>
+<sub>The phone sends through [ntfy.sh](https://ntfy.sh) using a random private code — don't post it publicly. Formerly: YT Status.</sub>
