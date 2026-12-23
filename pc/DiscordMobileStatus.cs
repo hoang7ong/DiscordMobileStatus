@@ -25,8 +25,8 @@ using System.Threading.Tasks;
 [assembly: System.Reflection.AssemblyTitle("Discord Mobile Status")]
 [assembly: System.Reflection.AssemblyProduct("Discord Mobile Status")]
 [assembly: System.Reflection.AssemblyDescription("Shows what you listen to, watch and play (YouTube, YouTube Music, mobile games) as your Discord status")]
-[assembly: System.Reflection.AssemblyVersion("1.2.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
 
 namespace DiscordMobileStatus
 {
@@ -58,6 +58,22 @@ namespace DiscordMobileStatus
         static void Main(string[] args)
         {
             if (args.Length >= 2 && args[0] == "--helper") { Helper.Run(args[1]); return; }
+            if (args.Length >= 2 && args[0] == "--chup")        // BUILD_EXE.bat: mở thử giao diện với số mẫu và chụp ảnh vào thư mục này
+            {
+                try
+                {
+                    SetProcessDPIAware();
+                    Application.EnableVisualStyles();
+                    Application.SetCompatibleTextRenderingDefault(false);
+                    MainForm.Shoot(args[1]);
+                }
+                catch (Exception e)
+                {
+                    File.AppendAllText("build-log.txt", e + Environment.NewLine);
+                    Environment.ExitCode = 1;
+                }
+                return;
+            }
             bool created;
             using (Mutex mutex = new Mutex(true, "DiscordMobileStatus_Mutex_v1", out created))
             {
@@ -157,8 +173,10 @@ namespace DiscordMobileStatus
         public static string T(string vi, string en) { return En ? en : vi; }
         public static string HiddenText()
         {
-            return T("ĐANG TẮT — bật \"Chia sẻ lên Discord\"", "OFF — turn on \"Share on Discord\"");
+            return T("Đang tắt chia sẻ", "Sharing is off");
         }
+        public static string Nothing() { return T("Không có gì", "Nothing"); }
+        public static string NoDiscord() { return T("Discord chưa mở", "Discord is not open"); }
         public const string App = "Discord Mobile Status";
         public static string OnMobile() { return T("Trên điện thoại", "On mobile");
         }
@@ -1370,7 +1388,7 @@ namespace DiscordMobileStatus
                 try { p.Connect(150); pipe = p; }
                 catch (Exception) { p.Dispose(); }
             }
-            if (pipe == null) throw new RpcException(L.T("Discord chưa mở", "Discord is not open"));
+            if (pipe == null) throw new RpcException(L.NoDiscord());
             Dictionary<string, object> hs = new Dictionary<string, object>();
             hs["v"] = 1;
             hs["client_id"] = ClientId;
@@ -1470,6 +1488,9 @@ namespace DiscordMobileStatus
         public event Action<string, string, string, string> StatusChanged;   // điện thoại, máy tính, Discord, đang hiện
         public event Action<string> GameStatusChanged;                       // dòng "Game"
 
+        public volatile Track Shown;                                         // thứ đang nằm trên hồ sơ Discord (cửa sổ vẽ theo); null = không có gì
+        public volatile GameTrack ShownGame;
+
         readonly object trackLock = new object();
         readonly object rpcLock = new object();
         readonly AutoResetEvent wake = new AutoResetEvent(false);
@@ -1497,7 +1518,7 @@ namespace DiscordMobileStatus
         HttpWebRequest currentReq;
         // mỗi dòng trạng thái lưu dạng hàm -> đổi ngôn ngữ là vẽ lại đúng ngôn ngữ mới
         Func<string> stPhone = () => L.T("Đang kết nối…", "Connecting…"), stPc = () => "—", stDiscord = () => "—",
-                     stNow = () => L.T("Không có gì", "Nothing");
+                     stNow = () => L.Nothing();
         volatile bool forceReapply;
 
         public Engine(Config cfg) { Cfg = cfg; }
@@ -1934,6 +1955,7 @@ namespace DiscordMobileStatus
                     {
                         if (grpc != null) grpc.Close();
                         gShownSig = null;
+                        ShownGame = null;
                         string gm = e.Message;
                         GameStatus(() => gm + L.T(" — thử lại sau 15 giây", " — retrying in 15 s"));
                     }
@@ -1942,12 +1964,14 @@ namespace DiscordMobileStatus
                         Log.W("Lỗi (game): " + e);
                         if (grpc != null) grpc.Close();
                         gShownSig = null;
+                        ShownGame = null;
                     }
                     try { Apply(); }
                     catch (RpcException e)
                     {
                         if (rpc != null) rpc.Close();
                         shownSig = null;
+                        Shown = null;
                         bool want;
                         want = Pick() != null;
                         string msg = e.Message;
@@ -1959,6 +1983,7 @@ namespace DiscordMobileStatus
                         Log.W("Lỗi: " + e);
                         if (rpc != null) rpc.Close();
                         shownSig = null;
+                        Shown = null;
                     }
                 }
             }
@@ -1995,6 +2020,7 @@ namespace DiscordMobileStatus
                 if (!show)
                 {
                     shownSig = null;
+                    Shown = null;
                     bool hid = c.Hidden;
                     Status(null, () => L.T("Chờ", "Waiting"), () => IdleText(hid, offApp));
                     return;
@@ -2012,12 +2038,14 @@ namespace DiscordMobileStatus
                 lastSet = DateTime.UtcNow;
                 string user = rpc.User;
                 Track shown = tr;
+                Shown = tr;
                 Status(null, () => L.T("Đã nối (", "Connected (") + user + ")",
                        () => (shown.App == "ytmusic" || shown.App == "soundcloud" ? L.T("Đang nghe: ", "Listening: ") : L.T("Đang xem: ", "Watching: ")) + shown.Label());
             }
             else
             {
                 rpc.SetActivity(null);
+                Shown = null;
                 Log.W("Trạng thái Discord: đã ẩn");
                 string user2 = rpc.User;
                 bool hid2 = c.Hidden;
@@ -2069,6 +2097,7 @@ namespace DiscordMobileStatus
                 if (!show)
                 {
                     gShownSig = null;
+                    ShownGame = null;
                     bool noId = g != null;
                     bool off = !c.ShareGame;
                     bool hidAll = c.Hidden;
@@ -2093,11 +2122,13 @@ namespace DiscordMobileStatus
                 if (sig != gShownSig) Log.W("Trạng thái Discord (game): " + g.Name);
                 gLastSet = DateTime.UtcNow;
                 GameTrack sh = g;
+                ShownGame = g;
                 GameStatus(() => L.T("Đang chơi: ", "Playing: ") + sh.Name);
             }
             else
             {
                 grpc.SetActivity(null);
+                ShownGame = null;
                 Log.W("Trạng thái Discord (game): đã ẩn");
                 bool hidAll2 = c.Hidden;
                 GameStatus(() => hidAll2 ? L.HiddenText() : L.T("Không chơi", "Not playing"));
@@ -2109,7 +2140,7 @@ namespace DiscordMobileStatus
         {
             if (hidden) return L.HiddenText();
             if (offApp != null) return L.T("Đang tắt chia sẻ " + offApp, offApp + " sharing is off");
-            return L.T("Không có gì", "Nothing");
+            return L.Nothing();
         }
 
         /// <summary>Discord bản cũ từ chối trường mới -> lùi dần: bỏ trường mới, rồi đổi sang "Đang chơi".</summary>
@@ -2134,28 +2165,108 @@ namespace DiscordMobileStatus
         }
     }
 
-    // ================================================================ giao diện kiểu Once UI (tự vẽ, không thư viện)
-    // Bảng màu tối trung tính + 1 màu nhấn, bo góc lớn, khối (card) có viền mảnh, công tắc trượt mượt.
+    // ================================================================ giao diện kiểu Windows 11 (tự vẽ, không thư viện)
+    // Bảng màu tối của WinUI, icon Segoe Fluent có sẵn trong Windows, màu nhấn lấy từ cài đặt Windows.
     static class Ui
     {
-        public static readonly Color Page = Color.FromArgb(14, 15, 18);
-        public static readonly Color Card = Color.FromArgb(23, 25, 29);
-        public static readonly Color CardHi = Color.FromArgb(30, 32, 37);
-        public static readonly Color Line = Color.FromArgb(42, 45, 52);
-        public static readonly Color Text = Color.FromArgb(237, 238, 240);
-        public static readonly Color Muted = Color.FromArgb(146, 151, 160);
-        public static readonly Color Faint = Color.FromArgb(98, 103, 112);
-        public static readonly Color Brand = Color.FromArgb(88, 101, 242);     // tím Discord
-        public static readonly Color Green = Color.FromArgb(59, 214, 113);
-        public static readonly Color Red = Color.FromArgb(242, 63, 67);
-        public static readonly Color Track = Color.FromArgb(58, 61, 69);
+        static Ui() { }          // khởi tạo đúng lúc dùng tới lần đầu (sau SetProcessDPIAware)
 
-        static Font f(float sz, FontStyle st) { return new Font("Segoe UI", sz, st, GraphicsUnit.Point); }
-        public static readonly Font Title = new Font("Segoe UI Semibold", 15f);
-        public static readonly Font H = new Font("Segoe UI Semibold", 10f);
-        public static readonly Font Body = f(9.5f, FontStyle.Regular);
-        public static readonly Font Small = f(8.5f, FontStyle.Regular);
-        public static readonly Font Mono = new Font("Consolas", 11f, FontStyle.Bold);
+        /// <summary>Tỉ lệ màn hình (100 % = 1, 150 % = 1.5). Mọi kích thước giao diện nhân qua D().</summary>
+        public static readonly float S = ReadScale();
+        static float ReadScale()
+        {
+            try { using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) return Math.Max(1f, g.DpiX / 96f); }
+            catch (Exception) { return 1f; }
+        }
+        public static int D(float v) { return (int)Math.Round(v * S); }
+
+        public static readonly Color Base = Color.FromArgb(32, 32, 32);        // nền cửa sổ, thanh bên
+        public static readonly Color Layer = Color.FromArgb(41, 41, 41);       // vùng nội dung
+        public static readonly Color Card = Color.FromArgb(52, 52, 52);
+        public static readonly Color Ctl = Color.FromArgb(64, 64, 64);         // nút, ô chọn
+        public static readonly Color CtlHover = Color.FromArgb(71, 71, 71);
+        public static readonly Color CtlDown = Color.FromArgb(58, 58, 58);
+        public static readonly Color Edge = Color.FromArgb(76, 76, 76);
+        public static readonly Color Fly = Color.FromArgb(44, 44, 44);         // menu, thông báo
+        public static readonly Color T1 = Color.White;
+        public static readonly Color T2 = Color.FromArgb(207, 207, 207);
+        public static readonly Color T3 = Color.FromArgb(158, 158, 158);
+        public static readonly Color T4 = Color.FromArgb(118, 118, 118);
+        public static readonly Color Green = Color.FromArgb(108, 203, 95);
+        public static readonly Color Red = Color.FromArgb(255, 153, 164);
+        public static readonly Color Accent = ReadAccent();
+
+        static Color ReadAccent()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent"))
+                {
+                    byte[] b = k == null ? null : k.GetValue("AccentPalette") as byte[];
+                    if (b != null && b.Length >= 8) return Color.FromArgb(b[4], b[5], b[6]);
+                }
+            }
+            catch (Exception) { }
+            return Color.FromArgb(96, 205, 255);
+        }
+
+        static Font Pick(float px, params string[] names)
+        {
+            foreach (string n in names)
+            {
+                Font f = null;
+                try { f = new Font(n, D(px), FontStyle.Regular, GraphicsUnit.Pixel); } catch (Exception) { }
+                if (f == null) continue;
+                if (string.Equals(f.Name, n, StringComparison.OrdinalIgnoreCase)) return f;      // máy không có font này thì Windows trả font khác
+                f.Dispose();
+            }
+            return new Font(FontFamily.GenericSansSerif, D(px), FontStyle.Regular, GraphicsUnit.Pixel);
+        }
+
+        public static readonly Font Title = Pick(24, "Segoe UI Variable Display Semib", "Segoe UI Semibold", "Segoe UI");
+        public static readonly Font Strong = Pick(16, "Segoe UI Variable Text Semibold", "Segoe UI Semibold", "Segoe UI");
+        public static readonly Font Body = Pick(14, "Segoe UI Variable Text", "Segoe UI");
+        public static readonly Font Small = Pick(12, "Segoe UI Variable Small", "Segoe UI");
+        public static readonly Font Icon16 = Pick(16, "Segoe Fluent Icons", "Segoe MDL2 Assets");
+        public static readonly Font Icon20 = Pick(20, "Segoe Fluent Icons", "Segoe MDL2 Assets");
+        public static readonly Font Icon32 = Pick(32, "Segoe Fluent Icons", "Segoe MDL2 Assets");
+        public static readonly Font Icon12 = Pick(12, "Segoe Fluent Icons", "Segoe MDL2 Assets");
+
+        /// <summary>Một dòng chữ; dài quá thì cắt bằng dấu ba chấm.</summary>
+        public static void Draw(Graphics g, string s, Font f, Rectangle r, Color c, TextFormatFlags more)
+        {
+            TextRenderer.DrawText(g, s, f, r, c, more | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis
+                                                 | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        }
+
+        public static void Icon(Graphics g, string glyph, Font f, Rectangle r, Color c)
+        {
+            TextRenderer.DrawText(g, glyph, f, r, c, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine
+                                                     | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.NoClipping);
+        }
+
+        public static int WidthOf(string s, Font f)
+        {
+            return TextRenderer.MeasureText(s, f, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+        }
+
+        static readonly Dictionary<string, Image> logos = new Dictionary<string, Image>();
+
+        /// <summary>Biểu tượng dịch vụ nhúng trong exe (pc\logo, xem pc\nhung.rsp). Thiếu thì trả null.</summary>
+        public static Image Logo(string app)
+        {
+            Image im;
+            if (logos.TryGetValue(app, out im)) return im;
+            try
+            {
+                using (Stream s = typeof(Ui).Assembly.GetManifestResourceStream("logo." + app))
+                    if (s != null)
+                        using (Bitmap b = new Bitmap(s)) im = new Bitmap(b);
+            }
+            catch (Exception) { im = null; }
+            logos[app] = im;
+            return im;
+        }
 
         public static GraphicsPath Round(RectangleF r, float rad)
         {
@@ -2170,22 +2281,42 @@ namespace DiscordMobileStatus
             return p;
         }
 
+        public static void Fill(Graphics g, RectangleF r, float rad, Color c)
+        {
+            using (GraphicsPath p = Round(r, rad))
+            using (SolidBrush b = new SolidBrush(c)) g.FillPath(b, p);
+        }
+
+        public static void Stroke(Graphics g, RectangleF r, float rad, Color c, float w)
+        {
+            using (GraphicsPath p = Round(r, rad))
+            using (Pen pen = new Pen(c, w)) g.DrawPath(pen, p);
+        }
+
         public static Color Mix(Color a, Color b, float t)
         {
             t = Math.Max(0, Math.Min(1, t));
             return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
         }
 
-        /// <summary>Tỉ lệ màn hình (100 % = 1, 150 % = 1.5). Mọi kích thước giao diện nhân qua D().</summary>
-        public static readonly float S = ReadScale();
-        static float ReadScale()
-        {
-            try { using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) return Math.Max(1f, g.DpiX / 96f); }
-            catch (Exception) { return 1f; }
-        }
-        public static int D(float v) { return (int)Math.Round(v * S); }
-
         public static float Ease(float t) { t = Math.Max(0, Math.Min(1, t)); return 1 - (1 - t) * (1 - t) * (1 - t); }   // easeOutCubic
+
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
+
+        static bool Dwm(IntPtr h, int attr, int val)
+        {
+            try { return DwmSetWindowAttribute(h, attr, ref val, 4) == 0; } catch (Exception) { return false; }      // Windows cũ không có thì thôi
+        }
+
+        /// <summary>Thanh tiêu đề tối, cùng màu với cửa sổ (Windows 11; Windows 10 chỉ có phần tối).</summary>
+        public static void DarkWindow(IntPtr h)
+        {
+            if (!Dwm(h, 20, 1)) Dwm(h, 19, 1);        // 19: Windows 10 trước bản 20H1
+            Dwm(h, 35, Base.R | Base.G << 8 | Base.B << 16);
+        }
+
+        /// <summary>Bo góc nhỏ cho menu (Windows 11).</summary>
+        public static void RoundMenu(IntPtr h) { Dwm(h, 33, 3); }
 
         /// <summary>Đồng hồ hoạt hình dùng chung: chỉ chạy khi có thứ đang chuyển động, xong tự dừng (0 % CPU khi đứng yên).</summary>
         static readonly List<Func<bool>> anims = new List<Func<bool>>();
@@ -2219,19 +2350,27 @@ namespace DiscordMobileStatus
         public Smooth()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
-                     ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
-            BackColor = Color.Transparent;
-            ForeColor = Ui.Text;
+                     ControlStyles.ResizeRedraw, true);
+            BackColor = Ui.Layer;
+            ForeColor = Ui.T1;
         }
+
+        /// <summary>Chỉ để xem: không nhận phím Tab.</summary>
+        protected void Passive()
+        {
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+        }
+
         protected static void Hq(Graphics g)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         }
     }
 
-    /// <summary>Công tắc trượt kiểu Once UI: rãnh bo tròn, núm trượt có hoạt hình, màu nhấn khi bật.</summary>
+    /// <summary>Công tắc của Windows 11: 40 x 20, viền khi tắt, màu nhấn khi bật.</summary>
     class UiSwitch : Smooth
     {
         bool on;
@@ -2242,10 +2381,9 @@ namespace DiscordMobileStatus
 
         public UiSwitch()
         {
-            Size = new Size(Ui.D(40), Ui.D(22));
-            Cursor = Cursors.Hand;
-            TabStop = true;
+            Size = new Size(Ui.D(46), Ui.D(26));      // chừa 3 px mỗi bên cho khung khi dùng bàn phím
             BackColor = Ui.Card;
+            AccessibleRole = AccessibleRole.CheckButton;
             SetStyle(ControlStyles.StandardDoubleClick, false);     // bấm nhanh 2 lần = bật/tắt 2 lần
         }
 
@@ -2254,6 +2392,8 @@ namespace DiscordMobileStatus
             get { return on; }
             set { SetOn(value, false); }
         }
+
+        public void Flip() { if (Enabled) SetOn(!on, true); }
 
         void SetOn(bool v, bool user)
         {
@@ -2269,11 +2409,10 @@ namespace DiscordMobileStatus
                 Ui.Animate(delegate
                 {
                     if (my != gen) return true;
-                    float k = (float)(DateTime.UtcNow - t0).TotalMilliseconds / 160f;
+                    float k = (float)(DateTime.UtcNow - t0).TotalMilliseconds / 140f;
                     pos = from + (target - from) * Ui.Ease(k);
                     Invalidate();
-                    if (k >= 1) { pos = target; Invalidate(); return true; }
-                    return false;
+                    return k >= 1;
                 });
             }
             if (user && Toggled != null) Toggled(this, EventArgs.Empty);
@@ -2281,10 +2420,10 @@ namespace DiscordMobileStatus
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnClick(EventArgs e) { if (Enabled) { Focus(); SetOn(!on, true); } base.OnClick(e); }
+        protected override void OnClick(EventArgs e) { if (Enabled) { Focus(); Flip(); } base.OnClick(e); }
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            if (Enabled && (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter)) { SetOn(!on, true); e.Handled = true; }
+            if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { Flip(); e.Handled = true; }
             base.OnKeyDown(e);
         }
         protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
@@ -2295,355 +2434,516 @@ namespace DiscordMobileStatus
         {
             Graphics g = e.Graphics;
             Hq(g);
-            RectangleF r = new RectangleF(1, 1, Width - 2, Height - 2);
-            Color off = hover ? Ui.Mix(Ui.Track, Color.White, 0.08f) : Ui.Track;
-            Color onc = hover ? Ui.Mix(Ui.Brand, Color.White, 0.10f) : Ui.Brand;
-            Color tc = Ui.Mix(off, onc, pos);
-            if (!Enabled) tc = Ui.Mix(tc, Ui.Card, 0.55f);
-            using (GraphicsPath p = Ui.Round(r, r.Height / 2))
-            using (SolidBrush b = new SolidBrush(tc)) g.FillPath(b, p);
-            if (Focused)
-                using (GraphicsPath p = Ui.Round(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Height / 2f))
-                using (Pen pen = new Pen(Color.FromArgb(150, Ui.Brand), 1f)) g.DrawPath(pen, p);
-            float d = r.Height - 6;
-            float x = r.X + 3 + (r.Width - 6 - d) * pos;
-            using (SolidBrush kb = new SolidBrush(Enabled ? Color.White : Color.FromArgb(150, 150, 150)))
-                g.FillEllipse(kb, x, r.Y + 3, d, d);
-        }
-    }
-
-    /// <summary>Một hàng: tiêu đề + mô tả nhỏ bên trái, công tắc bên phải. Bấm cả hàng cũng bật/tắt.</summary>
-    class SwitchRow : Smooth
-    {
-        public readonly UiSwitch Sw = new UiSwitch();
-        string title = "", desc = "";
-        public event EventHandler Toggled;
-
-        public SwitchRow()
-        {
-            Height = Ui.D(48);
-            Cursor = Cursors.Hand;
-            BackColor = Ui.Card;
-            Controls.Add(Sw);
-            Sw.Toggled += delegate { if (Toggled != null) Toggled(this, EventArgs.Empty); };
-        }
-
-        public bool Checked { get { return Sw.Checked; } set { Sw.Checked = value; } }
-
-        public void SetText(string t, string d)
-        {
-            title = t; desc = d ?? "";
-            Height = desc.Length > 0 ? Ui.D(52) : Ui.D(40);
-            Invalidate();
-        }
-
-        protected override void OnLayout(LayoutEventArgs e)
-        {
-            Sw.Location = new Point(Width - Sw.Width - 2, (Height - Sw.Height) / 2);
-            base.OnLayout(e);
-        }
-
-        protected override void OnClick(EventArgs e) { if (Sw.Enabled) Sw.Focus(); base.OnClick(e); }
-        protected override void OnMouseUp(MouseEventArgs e)
-        {
-            if (e.Button == MouseButtons.Left && Sw.Enabled && ClientRectangle.Contains(e.Location))
+            float m = Ui.D(3);
+            RectangleF r = new RectangleF(m + 0.5f, m + 0.5f, Width - 2 * m - 1, Height - 2 * m - 1);
+            Color fill = Ui.Mix(Ui.Mix(BackColor, Color.Black, 0.12f), Ui.Accent, pos);
+            Color edge = Ui.Mix(Ui.T3, Ui.Accent, pos);
+            Color knob = Ui.Mix(Ui.T2, Color.Black, pos);
+            if (!Enabled)
             {
-                Sw.Checked = !Sw.Checked;
-                if (Toggled != null) Toggled(this, EventArgs.Empty);
+                fill = Ui.Mix(fill, BackColor, 0.6f);
+                edge = Ui.Mix(edge, BackColor, 0.6f);
+                knob = Ui.Mix(knob, BackColor, 0.5f);
             }
-            base.OnMouseUp(e);
-        }
-        protected override void OnEnabledChanged(EventArgs e) { Sw.Enabled = Enabled; Invalidate(); base.OnEnabledChanged(e); }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            Graphics g = e.Graphics;
-            Hq(g);
-            int w = Width - Sw.Width - Ui.D(14);
-            Color tc = Enabled ? Ui.Text : Ui.Faint;
-            if (desc.Length > 0)
-            {
-                TextRenderer.DrawText(g, title, Ui.Body, new Rectangle(0, Ui.D(7), w, Ui.D(20)), tc, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-                TextRenderer.DrawText(g, desc, Ui.Small, new Rectangle(0, Ui.D(28), w, Ui.D(18)), Ui.Muted, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-            }
-            else
-                TextRenderer.DrawText(g, title, Ui.Body, new Rectangle(0, 0, w, Height), tc, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            Ui.Fill(g, r, r.Height / 2, fill);
+            Ui.Stroke(g, r, r.Height / 2, edge, 1f);
+            float d = Ui.D(hover && Enabled ? 14 : 12);
+            float gap = (r.Height - d) / 2;
+            float x = r.X + gap + (r.Width - 2 * gap - d) * pos;
+            using (SolidBrush kb = new SolidBrush(knob)) g.FillEllipse(kb, x, r.Y + gap, d, d);
+            if (Focused && ShowFocusCues) Ui.Stroke(g, new RectangleF(1, 1, Width - 2, Height - 2), Ui.D(5), Ui.T1, 2f);
         }
     }
 
-    /// <summary>Dòng trạng thái: chấm màu + nhãn + giá trị.</summary>
-    class StatusRow : Smooth
-    {
-        string key = "", val = "—";
-        Color dot = Ui.Faint;
-        public StatusRow() { Height = Ui.D(24); BackColor = Ui.Card; }
-        public void SetKey(string k) { key = k; Invalidate(); }
-        public void SetValue(string v, Color c)
-        {
-            if (v == val && c == dot) return;
-            val = v ?? ""; dot = c;
-            Invalidate();
-        }
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            Graphics g = e.Graphics;
-            Hq(g);
-            float dd = Ui.D(7);
-            using (SolidBrush b = new SolidBrush(dot)) g.FillEllipse(b, 1, Height / 2f - dd / 2, dd, dd);
-            TextRenderer.DrawText(g, key, Ui.Small, new Rectangle(Ui.D(16), 0, Ui.D(78), Height), Ui.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(g, val, Ui.Body, new Rectangle(Ui.D(98), 0, Width - Ui.D(98), Height), Ui.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-        }
-    }
-
-    /// <summary>Khối (card): nền tối hơn trang, viền mảnh, bo góc 14 — xếp các control con theo chiều dọc.</summary>
-    class Card : Smooth
-    {
-        public string Caption = "";
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            Graphics g = e.Graphics;
-            Hq(g);
-            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
-            using (GraphicsPath p = Ui.Round(r, Ui.D(14)))
-            {
-                using (SolidBrush b = new SolidBrush(Ui.Card)) g.FillPath(b, p);
-                using (Pen pen = new Pen(Ui.Line, 1f)) g.DrawPath(pen, p);
-            }
-            if (Caption.Length > 0)
-                TextRenderer.DrawText(g, Caption.ToUpperInvariant(), Ui.Small, new Point(Ui.D(16), Ui.D(14)), Ui.Muted, TextFormatFlags.NoPadding);
-        }
-    }
-
-    /// <summary>
-    /// Phần thu gọn được: đặt các control con xếp dọc; Expand/Collapse đổi chiều cao có hoạt hình.
-    /// Thu gọn hết thì ẩn hẳn (control con không vẽ, không tốn gì).
-    /// </summary>
-    class Collapse : Panel
-    {
-        bool open = true;
-        int full, gen;
-        public bool Animating;
-        public event EventHandler HeightChanging;
-        public Collapse()
-        {
-            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
-            BackColor = Ui.Card;        // nền đặc = màu khối (vẽ nhanh hơn nền trong suốt)
-        }
-        public bool Open { get { return open; } }
-
-        /// <summary>Chiều cao khi mở = đáy control con cuối cùng.</summary>
-        public int Full()
-        {
-            int h = 0;
-            foreach (Control c in Controls) h = Math.Max(h, c.Bottom);
-            return h;
-        }
-
-        public void SetOpen(bool v, bool animate)
-        {
-            open = v;
-            full = Full();
-            int target = v ? full : 0;
-            int my = ++gen;
-            if (v) Visible = true;
-            Form fm = FindForm();
-            if (!animate || !IsHandleCreated || fm == null || !fm.Visible)
-            {
-                Animating = false;
-                Height = target;
-                if (!v) Visible = false;
-                if (HeightChanging != null) HeightChanging(this, EventArgs.Empty);
-                return;
-            }
-            int from = Height;
-            DateTime t0 = DateTime.UtcNow;
-            Animating = true;
-            Ui.Animate(delegate
-            {
-                if (my != gen) return true;          // có lần bật/tắt mới hơn -> bỏ hoạt hình cũ
-                float k = (float)(DateTime.UtcNow - t0).TotalMilliseconds / 200f;
-                Height = from + (int)Math.Round((target - from) * Ui.Ease(k));
-                if (HeightChanging != null) HeightChanging(this, EventArgs.Empty);
-                if (k >= 1)
-                {
-                    Animating = false;
-                    Height = target;
-                    if (!open) Visible = false;
-                    if (HeightChanging != null) HeightChanging(this, EventArgs.Empty);
-                    return true;
-                }
-                return false;
-            });
-        }
-    }
-
-    /// <summary>Nút bo tròn: Primary (màu nhấn) hoặc Secondary (xám). Chữ căn giữa tuyệt đối.</summary>
+    /// <summary>Nút: Primary (màu nhấn) hoặc thường (xám).</summary>
     class UiButton : Smooth
     {
         public bool Primary;
-        bool hover, down;
-        public UiButton() { Height = Ui.D(36); Cursor = Cursors.Hand; TabStop = true; }
+        protected bool hover, down;
+        public UiButton()
+        {
+            Height = Ui.D(32);
+            BackColor = Ui.Card;
+            AccessibleRole = AccessibleRole.PushButton;
+        }
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { down = true; Focus(); Invalidate(); base.OnMouseDown(e); }
         protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
         protected override void OnKeyDown(KeyEventArgs e)
         {
             if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { OnClick(EventArgs.Empty); e.Handled = true; }
             base.OnKeyDown(e);
         }
         protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+
+        protected void PaintBox(Graphics g)
+        {
+            Hq(g);
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+            Color bg = Primary ? (down ? Ui.Mix(Ui.Accent, Color.Black, 0.2f) : hover ? Ui.Mix(Ui.Accent, Color.Black, 0.1f) : Ui.Accent)
+                               : (down ? Ui.CtlDown : hover ? Ui.CtlHover : Ui.Ctl);
+            Ui.Fill(g, r, Ui.D(4), bg);
+            if (!Primary) Ui.Stroke(g, r, Ui.D(4), Ui.Edge, 1f);
+            if (Focused && ShowFocusCues) Ui.Stroke(g, new RectangleF(1, 1, Width - 2, Height - 2), Ui.D(4), Primary ? Color.Black : Ui.T1, 2f);
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
-            Graphics g = e.Graphics;
-            Hq(g);
-            Color bg = Primary ? Ui.Brand : Ui.CardHi;
-            if (hover) bg = Ui.Mix(bg, Color.White, Primary ? 0.10f : 0.06f);
-            if (down) bg = Ui.Mix(bg, Color.Black, 0.12f);
-            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
-            using (GraphicsPath p = Ui.Round(r, Ui.D(10)))
-            {
-                using (SolidBrush b = new SolidBrush(bg)) g.FillPath(b, p);
-                if (!Primary) using (Pen pen = new Pen(Ui.Line)) g.DrawPath(pen, p);
-                if (Focused) using (Pen pen = new Pen(Color.FromArgb(160, Ui.Brand), 1.5f)) g.DrawPath(pen, p);
-            }
-            TextRenderer.DrawText(g, Text, Ui.Body, ClientRectangle, Color.White,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            PaintBox(e.Graphics);
+            Ui.Draw(e.Graphics, Text, Ui.Body, ClientRectangle, Primary ? Color.Black : Ui.T1, TextFormatFlags.HorizontalCenter);
         }
     }
 
-    /// <summary>Chọn ngôn ngữ dạng 2 nút dính nhau (segmented), viên chọn trượt.</summary>
-    class Segmented : Smooth
+    /// <summary>Ô chọn: bấm thì mở menu.</summary>
+    class UiCombo : UiButton
     {
-        string[] items = new string[0];
-        int index, gen;
-        float pos;
+        ContextMenuStrip menu;
+        int index;
         public event EventHandler Changed;
-        public Segmented() { Height = Ui.D(28); Cursor = Cursors.Hand; }
-        public void SetItems(string[] it) { items = it; Invalidate(); }
+
+        public UiCombo(string[] items)
+        {
+            AccessibleRole = AccessibleRole.ComboBox;
+            menu = new ContextMenuStrip();
+            menu.Renderer = new DarkMenu();
+            menu.Font = Ui.Body;
+            menu.Opened += delegate { Ui.RoundMenu(menu.Handle); };
+            for (int i = 0; i < items.Length; i++)
+            {
+                int k = i;
+                ToolStripMenuItem it = new ToolStripMenuItem(items[i]);
+                it.Padding = new Padding(0, Ui.D(4), 0, Ui.D(4));
+                it.Click += delegate
+                {
+                    if (k == index) return;
+                    Index = k;
+                    if (Changed != null) Changed(this, EventArgs.Empty);
+                };
+                menu.Items.Add(it);
+            }
+            Index = 0;
+        }
+
         public int Index
         {
             get { return index; }
-            set { index = value; pos = value; Invalidate(); }
-        }
-        protected override void OnMouseUp(MouseEventArgs e)
-        {
-            if (e.Button != MouseButtons.Left || items.Length == 0) { base.OnMouseUp(e); return; }
-            int i = Math.Max(0, Math.Min(items.Length - 1, e.X * items.Length / Math.Max(1, Width)));
-            if (i == index) { base.OnMouseUp(e); return; }
-            float from = pos;
-            index = i;
-            int my = ++gen;
-            DateTime t0 = DateTime.UtcNow;
-            Ui.Animate(delegate
+            set
             {
-                if (my != gen) return true;
-                float k = (float)(DateTime.UtcNow - t0).TotalMilliseconds / 180f;
-                pos = from + (index - from) * Ui.Ease(k);
-                Invalidate();
-                return k >= 1;
-            });
-            if (Changed != null) Changed(this, EventArgs.Empty);
-            base.OnMouseUp(e);
+                index = value;
+                for (int i = 0; i < menu.Items.Count; i++) ((ToolStripMenuItem)menu.Items[i]).Checked = i == index;
+                Text = menu.Items[index].Text;
+            }
         }
+
+        protected override void OnClick(EventArgs e)
+        {
+            menu.MinimumSize = new Size(Width, 0);
+            menu.Show(this, new Point(0, Height + Ui.D(2)));
+            base.OnClick(e);
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
-            Graphics g = e.Graphics;
-            Hq(g);
-            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
-            using (GraphicsPath p = Ui.Round(r, r.Height / 2))
-            {
-                using (SolidBrush b = new SolidBrush(Ui.Card)) g.FillPath(b, p);
-                using (Pen pen = new Pen(Ui.Line)) g.DrawPath(pen, p);
-            }
-            if (items.Length == 0) return;
-            float w = (Width - 4f) / items.Length;
-            using (GraphicsPath p = Ui.Round(new RectangleF(2 + pos * w, 2, w, Height - 4), (Height - 4) / 2f))
-            using (SolidBrush b = new SolidBrush(Ui.Track)) g.FillPath(b, p);
-            for (int i = 0; i < items.Length; i++)
-                TextRenderer.DrawText(g, items[i], Ui.Small, new Rectangle((int)(2 + i * w), 0, (int)w, Height),
-                    i == index ? Ui.Text : Ui.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            PaintBox(e.Graphics);
+            Ui.Draw(e.Graphics, Text, Ui.Body, new Rectangle(Ui.D(12), 0, Width - Ui.D(44), Height), Ui.T1, TextFormatFlags.Left);
+            Ui.Icon(e.Graphics, "\uE70D", Ui.Icon12, new Rectangle(Width - Ui.D(30), 0, Ui.D(20), Height), Ui.T2);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && menu != null) { menu.Dispose(); menu = null; }
+            base.Dispose(disposing);
         }
     }
 
-    /// <summary>Ô nhập mã: TextBox nền tối đặt trong khung bo tròn.</summary>
-    class UiInput : Smooth
+    /// <summary>Ô nhập mã kèm nút Lưu.</summary>
+    class CodeBox : Smooth
     {
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, string l);
+
         public readonly TextBox Box = new TextBox();
-        public UiInput()
+        public readonly UiButton Save = new UiButton();
+
+        public CodeBox()
         {
-            Height = Ui.D(38);
+            Passive();
             BackColor = Ui.Card;
             Box.BorderStyle = BorderStyle.None;
-            Box.BackColor = Ui.Page;
-            Box.ForeColor = Ui.Text;
-            Box.Font = Ui.Mono;
-            Controls.Add(Box);
+            Box.BackColor = Ui.Base;
+            Box.ForeColor = Ui.T1;
+            Box.Font = Ui.Body;
+            Box.HandleCreated += delegate { SendMessage(Box.Handle, 0x1501, (IntPtr)1, "nc-xxxx-xxxx-xxxx"); };     // chữ mờ khi ô trống
             Box.GotFocus += delegate { Invalidate(); };
             Box.LostFocus += delegate { Invalidate(); };
+            Save.Size = new Size(Ui.D(72), Ui.D(32));
+            Controls.Add(Box);
+            Controls.Add(Save);
+            Size = new Size(Ui.D(272), Ui.D(32));
         }
+
         protected override void OnLayout(LayoutEventArgs e)
         {
-            Box.Location = new Point(Ui.D(12), (Height - Box.Height) / 2);
-            Box.Width = Width - Ui.D(24);
+            Save.Location = new Point(Width - Save.Width, 0);
+            Box.SetBounds(Ui.D(10), (Height - Box.Height) / 2, Math.Max(10, Width - Save.Width - Ui.D(28)), Box.Height);
             base.OnLayout(e);
         }
+
+        protected override void OnMouseDown(MouseEventArgs e) { Box.Focus(); base.OnMouseDown(e); }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
             Hq(g);
-            using (GraphicsPath p = Ui.Round(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Ui.D(10)))
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - Save.Width - Ui.D(8) - 1, Height - 1);
+            Ui.Fill(g, r, Ui.D(4), Ui.Base);
+            Ui.Stroke(g, r, Ui.D(4), Ui.Edge, 1f);
+            float h = Box.Focused ? 2f : 1f;
+            using (SolidBrush b = new SolidBrush(Box.Focused ? Ui.Accent : Ui.T3)) g.FillRectangle(b, r.X + Ui.D(3), r.Bottom - h, r.Width - Ui.D(6), h);
+        }
+    }
+
+    /// <summary>Một hàng cài đặt: icon hoặc logo, tên, một dòng mô tả, và công tắc / nút ở bên phải.</summary>
+    class Item : Smooth
+    {
+        public readonly Control Tail;
+        readonly string icon;
+        readonly Image logo;
+        string title = "", desc = "";
+
+        public Item(string icon, Image logo, Control right)
+        {
+            Passive();
+            this.icon = icon;
+            this.logo = logo;
+            Tail = right;
+            Height = Ui.D(58);
+            right.BackColor = Ui.Card;
+            right.EnabledChanged += delegate { Invalidate(); };
+            Controls.Add(right);
+        }
+
+        public UiSwitch Sw { get { return Tail as UiSwitch; } }
+
+        public void SetText(string t, string d)
+        {
+            title = t;
+            desc = d;
+            if (!(Tail is UiButton)) Tail.AccessibleName = t;
+            Invalidate();
+        }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            if (Tail != null) Tail.Location = new Point(Width - Tail.Width - Ui.D(Tail is UiSwitch ? 13 : 16), (Height - Tail.Height) / 2);
+            base.OnLayout(e);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            // bấm chỗ nào trên hàng cũng bật / tắt được
+            if (e.Button == MouseButtons.Left && Sw != null && Sw.Enabled && ClientRectangle.Contains(e.Location)) { Sw.Focus(); Sw.Flip(); }
+            base.OnMouseUp(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            Hq(g);
+            Ui.Fill(g, new RectangleF(0, 0, Width, Height), Ui.D(4), Ui.Card);
+            bool on = Tail.Enabled;
+            int s = Ui.D(24);
+            Rectangle ir = new Rectangle(Ui.D(16), (Height - s) / 2, s, s);
+            if (logo != null)
             {
-                using (SolidBrush b = new SolidBrush(Ui.Page)) g.FillPath(b, p);
-                using (Pen pen = new Pen(Box.Focused ? Ui.Brand : Ui.Line, Box.Focused ? 1.5f : 1f)) g.DrawPath(pen, p);
+                g.DrawImage(logo, ir);
+                if (!on) using (SolidBrush b = new SolidBrush(Color.FromArgb(150, Ui.Card))) g.FillRectangle(b, ir);
+            }
+            else if (icon != null) Ui.Icon(g, icon, Ui.Icon20, ir, on ? Ui.T1 : Ui.T4);
+            int x = Ui.D(56), w = Tail.Left - x - Ui.D(12);
+            if (desc.Length == 0) Ui.Draw(g, title, Ui.Body, new Rectangle(x, 0, w, Height), on ? Ui.T1 : Ui.T4, TextFormatFlags.Left);
+            else
+            {
+                int top = (Height - Ui.D(36)) / 2;
+                Ui.Draw(g, title, Ui.Body, new Rectangle(x, top, w, Ui.D(20)), on ? Ui.T1 : Ui.T4, TextFormatFlags.Left);
+                Ui.Draw(g, desc, Ui.Small, new Rectangle(x, top + Ui.D(20), w, Ui.D(16)), on ? Ui.T2 : Ui.T4, TextFormatFlags.Left);
             }
         }
     }
 
-    /// <summary>Menu chuột phải ở khay theo tông tối.</summary>
-    class DarkMenu : ToolStripProfessionalRenderer
+    /// <summary>Công tắc chính ở góc trên bên phải trang, có ghi tên bên cạnh.</summary>
+    class HeadSwitch : Smooth
     {
-        public DarkMenu() : base(new DarkColors()) { RoundedEdges = true; }
-        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) { e.TextColor = e.Item.Enabled ? Ui.Text : Ui.Faint; base.OnRenderItemText(e); }
-        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        public readonly UiSwitch Sw = new UiSwitch();
+        string label = "";
+
+        public HeadSwitch()
+        {
+            Passive();
+            Sw.BackColor = Ui.Layer;
+            Controls.Add(Sw);
+            Size = new Size(Ui.D(240), Ui.D(40));
+        }
+
+        public void SetText(string s) { label = s; Sw.AccessibleName = s; Invalidate(); }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            Sw.Location = new Point(Width - Sw.Width + Ui.D(3), (Height - Sw.Height) / 2);
+            base.OnLayout(e);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left && ClientRectangle.Contains(e.Location)) { Sw.Focus(); Sw.Flip(); }
+            base.OnMouseUp(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Ui.Draw(e.Graphics, label, Ui.Body, new Rectangle(0, 0, Sw.Left - Ui.D(9), Height), Ui.T1, TextFormatFlags.Right);
+        }
+    }
+
+    /// <summary>Thẻ lớn: đúng thứ đang hiện trên hồ sơ Discord.</summary>
+    class NowCard : Smooth
+    {
+        Image logo;
+        string kind = "", title = "", sub = "";
+        long start, length;       // start = 0: không đếm giờ
+
+        public NowCard() { Passive(); Height = Ui.D(116); }
+
+        public void Show(Image logo, string kind, string title, string sub, long start, long length)
+        {
+            // không đổi gì và không đếm giờ -> khỏi vẽ lại
+            if (start == 0 && this.start == 0 && logo == this.logo && kind == this.kind && title == this.title && sub == this.sub) return;
+            this.logo = logo;
+            this.kind = kind;
+            this.title = title;
+            this.sub = sub;
+            this.start = start;
+            this.length = length;
+            Invalidate();
+        }
+
+        static string Clock(long ms)
+        {
+            TimeSpan t = TimeSpan.FromSeconds(Math.Max(0, ms / 1000));
+            return t.TotalHours >= 1 ? (int)t.TotalHours + ":" + t.Minutes.ToString("00") + ":" + t.Seconds.ToString("00") : t.Minutes + ":" + t.Seconds.ToString("00");
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            Rectangle r = new Rectangle(e.ImageRectangle.X, e.ImageRectangle.Y + 1, e.ImageRectangle.Width, e.ImageRectangle.Height - 2);
-            using (Pen p = new Pen(Ui.Brand, 2f))
-                g.DrawLines(p, new PointF[] { new PointF(r.X + 3, r.Y + r.Height / 2f), new PointF(r.X + r.Width / 2.6f, r.Bottom - 4), new PointF(r.Right - 3, r.Y + 3) });
+            Hq(g);
+            Ui.Fill(g, new RectangleF(0, 0, Width, Height), Ui.D(8), Ui.Card);
+            int s = Ui.D(56);
+            Rectangle ir = new Rectangle(Ui.D(20), (Height - s) / 2, s, s);
+            if (logo != null) g.DrawImage(logo, ir);
+            else Ui.Icon(g, "\uE8D6", Ui.Icon32, ir, Ui.T3);
+
+            int x = Ui.D(96), w = Width - x - Ui.D(20);
+            int block = (kind.Length > 0 ? Ui.D(18) : 0) + Ui.D(24) + (sub.Length > 0 ? Ui.D(18) : 0) + (start > 0 ? Ui.D(22) : 0);
+            int y = (Height - block) / 2;
+            if (kind.Length > 0) { Ui.Draw(g, kind, Ui.Small, new Rectangle(x, y, w, Ui.D(16)), Ui.T2, TextFormatFlags.Left); y += Ui.D(18); }
+            Ui.Draw(g, title, Ui.Strong, new Rectangle(x, y, w, Ui.D(22)), Ui.T1, TextFormatFlags.Left);
+            y += Ui.D(24);
+            if (sub.Length > 0) { Ui.Draw(g, sub, Ui.Small, new Rectangle(x, y, w, Ui.D(16)), Ui.T2, TextFormatFlags.Left); y += Ui.D(18); }
+            if (start <= 0) return;
+
+            y += Ui.D(6);
+            long at = Math.Max(0, U.NowMs() - start);
+            if (length > 0) at = Math.Min(at, length);
+            string a = Clock(at);
+            int aw = Ui.WidthOf(a, Ui.Small);
+            Ui.Draw(g, a, Ui.Small, new Rectangle(x, y, aw + Ui.D(4), Ui.D(16)), Ui.T2, TextFormatFlags.Left);
+            if (length <= 0) return;
+            string z = Clock(length);
+            int zw = Ui.WidthOf(z, Ui.Small);
+            Ui.Draw(g, z, Ui.Small, new Rectangle(x + w - zw - Ui.D(4), y, zw + Ui.D(4), Ui.D(16)), Ui.T2, TextFormatFlags.Right);
+            float bh = Ui.D(4);
+            RectangleF bar = new RectangleF(x + aw + Ui.D(12), y + (Ui.D(16) - bh) / 2f, w - aw - zw - Ui.D(24), bh);
+            if (bar.Width < 10) return;
+            Ui.Fill(g, bar, bh / 2, Ui.Edge);
+            float done = bar.Width * at / length;
+            if (done >= bh) Ui.Fill(g, new RectangleF(bar.X, bar.Y, done, bh), bh / 2, Ui.Accent);
+        }
+    }
+
+    /// <summary>Các dòng kết nối trong một thẻ: icon, tên, trạng thái, chấm màu.</summary>
+    class LinkList : Smooth
+    {
+        readonly string[] icons;
+        readonly string[] keys, vals;
+        readonly Color[] dots;
+        static int Row { get { return Ui.D(44); } }
+
+        public LinkList(string[] icons)
+        {
+            Passive();
+            this.icons = icons;
+            keys = new string[icons.Length];
+            vals = new string[icons.Length];
+            dots = new Color[icons.Length];
+            for (int i = 0; i < icons.Length; i++) { keys[i] = ""; vals[i] = "—"; dots[i] = Ui.T4; }
+            Height = Row * icons.Length;
+        }
+
+        public void SetKey(int i, string k) { keys[i] = k; Invalidate(); }
+
+        public void SetValue(int i, string v, Color c)
+        {
+            if (v == vals[i] && c == dots[i]) return;
+            vals[i] = v ?? "";
+            dots[i] = c;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            Hq(g);
+            Ui.Fill(g, new RectangleF(0, 0, Width, Height), Ui.D(8), Ui.Card);
+            for (int i = 0; i < icons.Length; i++)
+            {
+                int y = i * Row;
+                if (i > 0) using (SolidBrush b = new SolidBrush(Ui.Layer)) g.FillRectangle(b, 0, y, Width, 1);
+                Ui.Icon(g, icons[i], Ui.Icon16, new Rectangle(Ui.D(16), y, Ui.D(24), Row), Ui.T1);
+                Ui.Draw(g, keys[i], Ui.Body, new Rectangle(Ui.D(56), y, Ui.D(104), Row), Ui.T1, TextFormatFlags.Left);
+                float d = Ui.D(8);
+                using (SolidBrush b = new SolidBrush(dots[i])) g.FillEllipse(b, Ui.D(168), y + (Row - d) / 2, d, d);
+                Ui.Draw(g, vals[i], Ui.Body, new Rectangle(Ui.D(186), y, Width - Ui.D(202), Row), Ui.T2, TextFormatFlags.Left);
+            }
+        }
+    }
+
+    /// <summary>Nút ở thanh bên: icon trên, chữ dưới.</summary>
+    class NavButton : Smooth
+    {
+        readonly string icon;
+        bool hover, sel;
+
+        public NavButton(string icon)
+        {
+            this.icon = icon;
+            BackColor = Ui.Base;
+            Size = new Size(Ui.D(72), Ui.D(58));
+            AccessibleRole = AccessibleRole.PageTab;
+        }
+
+        public bool Selected { get { return sel; } set { sel = value; Invalidate(); } }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { Focus(); base.OnMouseDown(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { OnClick(EventArgs.Empty); e.Handled = true; }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            Hq(g);
+            if (sel || hover) Ui.Fill(g, new RectangleF(0, 0, Width, Height), Ui.D(5), Color.FromArgb(45, 45, 45));
+            if (sel) Ui.Fill(g, new RectangleF(0, (Height - Ui.D(24)) / 2f, Ui.D(3), Ui.D(24)), Ui.D(1.5f), Ui.Accent);
+            Ui.Icon(g, icon, Ui.Icon20, new Rectangle(0, Ui.D(9), Width, Ui.D(22)), sel ? Ui.T1 : Ui.T2);
+            Ui.Draw(g, Text, Ui.Small, new Rectangle(Ui.D(2), Ui.D(35), Width - Ui.D(4), Ui.D(16)), sel ? Ui.T1 : Ui.T2, TextFormatFlags.HorizontalCenter);
+            if (Focused && ShowFocusCues) Ui.Stroke(g, new RectangleF(1, 1, Width - 2, Height - 2), Ui.D(5), Ui.T1, 2f);
+        }
+    }
+
+    /// <summary>Câu báo ngắn ở đáy cửa sổ, tự ẩn.</summary>
+    class Toast : Smooth
+    {
+        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+
+        public Toast()
+        {
+            Passive();
+            Visible = false;
+            timer.Interval = 4000;
+            timer.Tick += delegate { timer.Stop(); Visible = false; };
+        }
+
+        public void Say(string s)
+        {
+            Text = s;
+            Place();
+            Visible = true;
+            BringToFront();
+            Invalidate();
+            timer.Stop();
+            timer.Start();
+        }
+
+        public void Place()
+        {
+            if (Parent == null) return;
+            int w = Math.Min(Parent.Width - Ui.D(40), Ui.WidthOf(Text, Ui.Body) + Ui.D(36));
+            SetBounds((Parent.Width - w) / 2, Parent.Height - Ui.D(40) - Ui.D(24), w, Ui.D(40));
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Hq(e.Graphics);
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+            Ui.Fill(e.Graphics, r, Ui.D(6), Ui.Fly);
+            Ui.Stroke(e.Graphics, r, Ui.D(6), Ui.Edge, 1f);
+            Ui.Draw(e.Graphics, Text, Ui.Body, new Rectangle(Ui.D(12), 0, Width - Ui.D(24), Height), Ui.T1, TextFormatFlags.HorizontalCenter);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) timer.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>Menu theo tông tối của Windows.</summary>
+    class DarkMenu : ToolStripProfessionalRenderer
+    {
+        public DarkMenu() : base(new DarkColors()) { RoundedEdges = false; }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) { e.TextColor = e.Item.Enabled ? Ui.T1 : Ui.T4; base.OnRenderItemText(e); }
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        {
+            Ui.Icon(e.Graphics, "\uE73E", Ui.Icon12, e.ImageRectangle, Ui.T1);
         }
         class DarkColors : ProfessionalColorTable
         {
-            public override Color ToolStripDropDownBackground { get { return Ui.Card; } }
-            public override Color ImageMarginGradientBegin { get { return Ui.Card; } }
-            public override Color ImageMarginGradientMiddle { get { return Ui.Card; } }
-            public override Color ImageMarginGradientEnd { get { return Ui.Card; } }
-            public override Color MenuBorder { get { return Ui.Line; } }
-            public override Color MenuItemBorder { get { return Ui.CardHi; } }
-            public override Color MenuItemSelected { get { return Ui.CardHi; } }
-            public override Color MenuItemSelectedGradientBegin { get { return Ui.CardHi; } }
-            public override Color MenuItemSelectedGradientEnd { get { return Ui.CardHi; } }
-            public override Color SeparatorDark { get { return Ui.Line; } }
-            public override Color SeparatorLight { get { return Ui.Card; } }
-            public override Color CheckBackground { get { return Ui.Card; } }
-            public override Color CheckSelectedBackground { get { return Ui.CardHi; } }
-            public override Color CheckPressedBackground { get { return Ui.CardHi; } }
+            static readonly Color Hot = Color.FromArgb(56, 56, 56);
+            public override Color ToolStripDropDownBackground { get { return Ui.Fly; } }
+            public override Color ImageMarginGradientBegin { get { return Ui.Fly; } }
+            public override Color ImageMarginGradientMiddle { get { return Ui.Fly; } }
+            public override Color ImageMarginGradientEnd { get { return Ui.Fly; } }
+            public override Color MenuBorder { get { return Ui.Fly; } }
+            public override Color MenuItemBorder { get { return Hot; } }
+            public override Color MenuItemSelected { get { return Hot; } }
+            public override Color MenuItemSelectedGradientBegin { get { return Hot; } }
+            public override Color MenuItemSelectedGradientEnd { get { return Hot; } }
+            public override Color SeparatorDark { get { return Ui.Edge; } }
+            public override Color SeparatorLight { get { return Ui.Fly; } }
+            public override Color CheckBackground { get { return Ui.Fly; } }
+            public override Color CheckSelectedBackground { get { return Hot; } }
+            public override Color CheckPressedBackground { get { return Hot; } }
         }
     }
 
-    /// <summary>
-    /// Thanh cuộn mảnh kiểu Once UI: chỉ là một viên bo tròn nhỏ màu tối trên nền đen,
-    /// to ra một chút khi rê chuột, kéo được, bấm vào rãnh để nhảy trang. Nội dung vừa khung thì ẩn hẳn.
-    /// </summary>
+    /// <summary>Thanh cuộn mảnh của Windows 11: to ra khi rê chuột, kéo được, bấm vào rãnh để nhảy trang. Nội dung vừa khung thì ẩn hẳn.</summary>
     class ThinBar : Smooth
     {
         public Scroller Owner;
         bool hover, drag;
         int dragOff;
 
-        public ThinBar() { Cursor = Cursors.Default; BackColor = Ui.Page; }
+        public ThinBar() { Passive(); }
 
         Rectangle Thumb()
         {
@@ -2690,19 +2990,15 @@ namespace DiscordMobileStatus
         {
             Rectangle t = Thumb();
             if (t.IsEmpty) return;
-            Graphics g = e.Graphics;
-            Hq(g);
-            float w = (hover || drag) ? Ui.D(6) : Ui.D(4);
-            float x = (Width - w) / 2f;
-            Color c = drag ? Color.FromArgb(92, 97, 108) : hover ? Color.FromArgb(70, 74, 84) : Color.FromArgb(46, 49, 56);
-            using (GraphicsPath p = Ui.Round(new RectangleF(x, t.Y, w, t.Height), w / 2))
-            using (SolidBrush b = new SolidBrush(c)) g.FillPath(b, p);
+            Hq(e.Graphics);
+            float w = (hover || drag) ? Ui.D(6) : Ui.D(2);
+            Ui.Fill(e.Graphics, new RectangleF((Width - w) / 2f, t.Y, w, t.Height), w / 2, Ui.T3);
         }
     }
 
     /// <summary>
-    /// Khung cuộn tự làm (thay cho thanh cuộn Windows to thô): nội dung đặt trong Content, cuộn bằng cách
-    /// dời Content lên; lăn chuột có trượt mượt; thanh cuộn mảnh nằm trong rãnh hẹp bên phải.
+    /// Khung cuộn tự làm: nội dung đặt trong Content, cuộn bằng cách dời Content lên; lăn chuột có trượt mượt;
+    /// thanh cuộn mảnh nằm trong rãnh hẹp bên phải.
     /// </summary>
     class Scroller : Panel
     {
@@ -2714,8 +3010,8 @@ namespace DiscordMobileStatus
         public Scroller()
         {
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
-            BackColor = Ui.Page;
-            Content.BackColor = Ui.Page;
+            BackColor = Ui.Layer;
+            Content.BackColor = Ui.Layer;
             typeof(Control).GetProperty("DoubleBuffered", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(Content, true, null);
             Bar.Owner = this;
             Content.ControlAdded += delegate (object s, ControlEventArgs e) { Hook(e.Control); };
@@ -2757,8 +3053,8 @@ namespace DiscordMobileStatus
             int top = 0;
             for (Control x = c; x != null && x != Content; x = x.Parent) top += x.Top;
             int bottom = top + c.Height;
-            if (top < value) ScrollTo(top - Ui.D(12), true);
-            else if (bottom > value + Height) ScrollTo(bottom - Height + Ui.D(12), true);
+            if (top < value) ScrollTo(top - Ui.D(16), true);
+            else if (bottom > value + Height) ScrollTo(bottom - Height + Ui.D(16), true);
         }
 
         public void ScrollBy(int delta, bool animate) { ScrollTo(target + delta, animate); }
@@ -2777,7 +3073,7 @@ namespace DiscordMobileStatus
             {
                 if (my != gen) return true;
                 int diff = target - value;
-                if (Math.Abs(diff) <= 1) { value = target; Place(); return true; }
+                if (Math.Abs(diff) <= 2) { value = target; Place(); return true; }
                 value += (int)Math.Round(diff * 0.3);                    // trượt chậm dần về đích (~0,15 s)
                 Place();
                 return false;
@@ -2792,45 +3088,108 @@ namespace DiscordMobileStatus
         }
     }
 
+    /// <summary>Một trang: tiêu đề, có thể kèm công tắc bên phải, và các hàng xếp dọc giãn theo bề rộng cửa sổ.</summary>
+    class Page : Scroller
+    {
+        readonly Label head = new Label();
+        readonly List<Control> rows = new List<Control>();
+        readonly Dictionary<Control, int> gaps = new Dictionary<Control, int>();       // khoảng cách phía trên hàng
+        readonly HashSet<Control> off = new HashSet<Control>();                         // hàng đang ẩn
+        Control right;
+
+        public Page()
+        {
+            head.AutoSize = false;
+            head.UseMnemonic = false;
+            head.Font = Ui.Title;
+            head.ForeColor = Ui.T1;
+            head.TextAlign = ContentAlignment.MiddleLeft;
+            Content.Controls.Add(head);
+        }
+
+        public string Head { set { head.Text = value; } }
+
+        public void SetRight(Control c) { right = c; Content.Controls.Add(c); }
+
+        public void Add(Control c, int gap) { rows.Add(c); gaps[c] = Ui.D(gap); Content.Controls.Add(c); }
+
+        /// <summary>Hiện / ẩn một hàng. (Không hỏi c.Visible: cửa sổ đang ẩn thì mọi control con đều báo false.)</summary>
+        public void Toggle(Control c, bool show)
+        {
+            if (off.Contains(c) != show) return;
+            if (show) off.Remove(c); else off.Add(c);
+            c.Visible = show;
+            Arrange();
+        }
+
+        protected override void OnResize(EventArgs e) { base.OnResize(e); Arrange(); }
+
+        public void Arrange()
+        {
+            int x = Ui.D(24), w = Math.Min(Ui.D(1000), Width - Gutter - x - Ui.D(14));
+            if (w < Ui.D(120)) return;
+            Content.SuspendLayout();
+            int y = Ui.D(16);
+            head.SetBounds(x - Ui.D(3), y, w - (right == null ? 0 : right.Width), Ui.D(40));
+            if (right != null) right.Location = new Point(x + w - right.Width, y);
+            y += Ui.D(48);
+            bool first = true;
+            foreach (Control c in rows)
+            {
+                if (off.Contains(c)) continue;
+                if (!first) y += gaps[c];
+                first = false;
+                c.SetBounds(x, y, w, c.Height);
+                y += c.Height;
+            }
+            Content.ResumeLayout(true);
+            SetContentHeight(y + Ui.D(20));
+        }
+    }
+
+    /// <summary>Vùng nội dung bên phải thanh bên, bo góc trên trái như app của Windows 11.</summary>
+    class Host : Smooth
+    {
+        public Host() { Passive(); BackColor = Ui.Base; }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Hq(e.Graphics);
+            Ui.Fill(e.Graphics, new RectangleF(0, 0, Width + Ui.D(20), Height + Ui.D(20)), Ui.D(8), Ui.Layer);
+        }
+    }
+
     // ================================================================ cửa sổ + khay hệ thống
     class MainForm : Form, IMessageFilter
     {
-
-        /// <summary>Lăn chuột ở bất cứ đâu trong cửa sổ đều cuộn danh sách (mặc định WinForms chỉ cuộn khi panel có focus).</summary>
-        public bool PreFilterMessage(ref Message m)
-        {
-            if (m.Msg != 0x020A || !Visible || scroller == null) return false;
-            Control c = Control.FromHandle(m.HWnd);
-            if (c == null || c.FindForm() != this) return false;
-            int delta = (short)(((long)m.WParam >> 16) & 0xFFFF);
-            scroller.Wheel(delta);
-            return true;
-        }
+        const string Repo = "https://github.com/hoang7ong/DiscordMobileStatus";
+        static string Version { get { return typeof(MainForm).Assembly.GetName().Version.ToString(3); } }
+        static int D(float v) { return Ui.D(v); }
 
         readonly EventWaitHandle showEvt;
+        readonly bool sample;             // chỉ để chụp ảnh giao diện: số mẫu, không nối Discord, không ghi cấu hình
         bool allowShow;
         bool exiting;
         Engine engine;
         Config cfg;
         bool loading;
 
-        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
-
         NotifyIcon tray;
         ToolStripMenuItem miOpen, miHide, miMusic, miVideo, miSc, miGame, miTikTok, miInsta, miExit;
 
-        // khung
-        Scroller scroller;
-        Label lblTitle, lblSub;
-        Segmented seg;
-        Card cStatus, cShare, cPhone, cApp;
-        StatusRow rPhone, rPc, rGame, rDiscord, rNow;
-        SwitchRow swShare, swMusic, swVideo, swSc, swGame, swTikTok, swInsta, swPaused, swPc, swPhone, swStartup;
-        Collapse colShare, colPhone;
-        Control[] shareItems;
-        Label lblCode, lblCodeHint, lblPcHint;
-        UiInput inCode;
-        UiButton btnTest, btnTray, btnSaveCode;
+        Host host;
+        Toast toast;
+        NavButton[] navs;
+        Page[] pages;                     // 0 trạng thái, 1 chia sẻ, 2 nguồn, 3 cài đặt
+        int current;
+
+        HeadSwitch hsHome, hsShare;       // cùng một công tắc, có ở hai trang
+        NowCard nowCard, gameCard;
+        LinkList links;
+        Item itMusic, itVideo, itSc, itGame, itTikTok, itInsta, itPaused, itPc, itPhone, itCode, itApk, itStartup, itLang, itTest, itAbout;
+        CodeBox code;
+        UiCombo cbLang;
+        UiButton btnApk, btnTest, btnAbout;
+        System.Windows.Forms.Timer clock;
 
         public MainForm(bool startHidden, EventWaitHandle showEvt)
         {
@@ -2847,9 +3206,10 @@ namespace DiscordMobileStatus
             L.En = cfg.Lang == "en";
             AutoStart.Refresh();
             allowShow = !startHidden;
-            Log.W("Khởi động Discord Mobile Status 1.2.1, cấu hình: " + Config.FilePath);
+            Log.W("Khởi động Discord Mobile Status " + Version + ", cấu hình: " + Config.FilePath);
 
             BuildUi();
+            BuildTray();
             ApplyLang();
             LoadToUi();
             Application.AddMessageFilter(this);
@@ -2874,6 +3234,27 @@ namespace DiscordMobileStatus
             t.Start();
         }
 
+        /// <summary>Cửa sổ mẫu để chụp ảnh, xem Shoot().</summary>
+        MainForm(string lang)
+        {
+            sample = true;
+            allowShow = true;
+            L.En = lang == "en";
+            cfg = new Config();
+            cfg.Lang = lang;
+            cfg.Channel = "nc-abcd-efgh-jkmn";
+            BuildUi();
+            ApplyLang();
+            LoadToUi();
+            itStartup.Sw.Checked = true;
+            pending = new string[] { L.T("Đã kết nối · nhận lúc 20:15:04", "Connected · received at 20:15:04"), L.T("Đang phát: Đêm thành phố", "Playing: City Night"),
+                                     L.T("Đã nối (long)", "Connected (long)"), "" };
+            pendingGame = L.T("Đang chơi: Liên Quân Mobile", "Playing: Arena of Valor");
+            PaintStatus();
+        }
+
+        protected override bool ShowWithoutActivation { get { return sample; } }
+
         protected override void SetVisibleCore(bool value)
         {
             if (!allowShow)
@@ -2887,190 +3268,202 @@ namespace DiscordMobileStatus
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            // thanh tiêu đề tối (Windows 10 20H1+ / 11); bản cũ hơn thì bỏ qua
-            try { int on = 1; if (DwmSetWindowAttribute(Handle, 20, ref on, 4) != 0) DwmSetWindowAttribute(Handle, 19, ref on, 4); } catch (Exception) { }
+            Ui.DarkWindow(Handle);
+        }
+
+        /// <summary>Lăn chuột ở bất cứ đâu trong cửa sổ đều cuộn trang (mặc định WinForms chỉ cuộn khi panel có focus).</summary>
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg != 0x020A || !Visible || pages == null) return false;
+            Control c = Control.FromHandle(m.HWnd);
+            if (c == null || c.FindForm() != this) return false;
+            int delta = (short)(((long)m.WParam >> 16) & 0xFFFF);
+            pages[current].Wheel(delta);
+            return true;
         }
 
         // ------------------------------------------------ dựng giao diện
-        static readonly int W = Ui.D(460);     // bề rộng nội dung
-        static readonly int M = Ui.D(16);      // lề
-        static readonly int P = Ui.D(16);      // lề trong khối
-        static int D(float v) { return Ui.D(v); }
+        Item SwitchItem(Page p, string icon, string logo, int gap)
+        {
+            Item it = new Item(icon, logo == null ? null : Ui.Logo(logo), new UiSwitch());
+            it.Sw.Toggled += delegate { SaveFlags(); };
+            p.Add(it, gap);
+            return it;
+        }
+
+        static UiButton NewButton(int width) { UiButton b = new UiButton(); b.Width = D(width); return b; }
 
         void BuildUi()
         {
             SuspendLayout();
             Text = L.App;
             Font = Ui.Body;
-            BackColor = Ui.Page;
-            ForeColor = Ui.Text;
-            FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
+            BackColor = Ui.Base;
+            ForeColor = Ui.T1;
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.None;    // tự nhân tỉ lệ qua D()
             DoubleBuffered = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
 
-            scroller = new Scroller();
-            scroller.Dock = DockStyle.Fill;
-            Controls.Add(scroller);
-            Control.ControlCollection body = scroller.Content.Controls;
-
-            int cw = W - 2 * M;
-
-            lblTitle = new Label();
-            lblTitle.Text = L.App;
-            lblTitle.Font = Ui.Title;
-            lblTitle.ForeColor = Ui.Text;
-            lblTitle.AutoSize = true;
-            lblTitle.Location = new Point(M, D(16));
-            body.Add(lblTitle);
-
-            seg = new Segmented();
-            seg.SetItems(new string[] { "Tiếng Việt", "English" });
-            seg.Index = L.En ? 1 : 0;
-            seg.Size = new Size(D(150), D(28));
-            int titleH = lblTitle.PreferredHeight;
-            seg.Location = new Point(W - M - D(150), lblTitle.Top + (titleH - seg.Height) / 2);     // ngang hàng tiêu đề
-            seg.Changed += delegate
+            string[] icons = { "\uE80F", "\uE72D", "\uE703", "\uE713" };
+            navs = new NavButton[icons.Length];
+            Page[] made = new Page[icons.Length];
+            host = new Host();
+            for (int i = 0; i < icons.Length; i++)
             {
-                bool en = seg.Index == 1;
-                if (en == L.En) return;
-                L.En = en;
-                cfg.Lang = en ? "en" : "vi";
-                WriteConfig();
-                ApplyLang();
-                engine.Cfg = cfg.Copy();
-                engine.Relabel();
-            };
-            body.Add(seg);
+                int k = i;
+                navs[i] = new NavButton(icons[i]);
+                navs[i].TabIndex = i;
+                navs[i].Click += delegate { Go(k); };
+                Controls.Add(navs[i]);
+                made[i] = new Page();
+                made[i].Visible = false;
+                host.Controls.Add(made[i]);
+            }
+            host.TabIndex = icons.Length;
+            Controls.Add(host);
+            toast = new Toast();
+            host.Controls.Add(toast);
 
-            lblSub = new Label();
-            lblSub.ForeColor = Ui.Muted;
-            lblSub.Font = Ui.Small;
-            lblSub.AutoSize = false;
-            lblSub.Size = new Size(cw, D(18));
-            lblSub.Location = new Point(M + 1, Math.Max(lblTitle.Top + titleH, seg.Bottom) + D(10));   // cách tiêu đề + ô ngôn ngữ
-            body.Add(lblSub);
+            // ---- trạng thái
+            hsHome = new HeadSwitch();
+            hsShare = new HeadSwitch();
+            hsHome.Sw.Toggled += delegate { hsShare.Sw.Checked = hsHome.Sw.Checked; SaveFlags(); };
+            hsShare.Sw.Toggled += delegate { hsHome.Sw.Checked = hsShare.Sw.Checked; SaveFlags(); };
+            made[0].SetRight(hsHome);
+            nowCard = new NowCard();
+            gameCard = new NowCard();
+            gameCard.Height = D(96);
+            links = new LinkList(new string[] { "\uE8BD", "\uE7F4", "\uE8EA", "\uE7FC" });
+            made[0].Add(nowCard, 0);
+            made[0].Add(gameCard, 8);
+            made[0].Add(links, 8);
+            made[0].Toggle(gameCard, false);
 
-            // ---- khối Trạng thái
-            cStatus = new Card();
-            cStatus.Width = cw;
-            rPhone = Row(cStatus); rPc = Row(cStatus); rGame = Row(cStatus); rDiscord = Row(cStatus); rNow = Row(cStatus);
-            StackCard(cStatus, new Control[] { rPhone, rPc, rGame, rDiscord, rNow }, D(2));
-            body.Add(cStatus);
+            // ---- chia sẻ
+            made[1].SetRight(hsShare);
+            itMusic = SwitchItem(made[1], null, "ytmusic", 4);
+            itVideo = SwitchItem(made[1], null, "youtube", 4);
+            itSc = SwitchItem(made[1], null, "soundcloud", 4);
+            itTikTok = SwitchItem(made[1], null, "tiktok", 4);
+            itInsta = SwitchItem(made[1], null, "instagram", 4);
+            itGame = SwitchItem(made[1], null, "game", 4);
+            itPaused = SwitchItem(made[1], "\uE769", null, 12);
 
-            // ---- khối Chia sẻ: công tắc chính + các công tắc con thu gọn được
-            cShare = new Card();
-            cShare.Width = cw;
-            swShare = SRow(cShare);
-            colShare = new Collapse();
-            colShare.Width = cw - 2 * P;
-            swMusic = SRow(colShare); swVideo = SRow(colShare); swSc = SRow(colShare); swGame = SRow(colShare);
-            swTikTok = SRow(colShare); swInsta = SRow(colShare); swPaused = SRow(colShare);
-            shareItems = new Control[] { Sep(colShare), swMusic, swVideo, swSc, swGame, swTikTok, swInsta, swPaused };
-            Stack(colShare, shareItems, 0);
-            cShare.Controls.Add(colShare);
-            colShare.Location = new Point(P, 0);
-            colShare.HeightChanging += delegate { Relayout(); };
-            body.Add(cShare);
+            // ---- nguồn
+            itPc = SwitchItem(made[2], "\uE7F4", null, 4);
+            itPhone = SwitchItem(made[2], "\uE8EA", null, 4);
+            code = new CodeBox();
+            code.Save.Primary = true;
+            code.Save.Click += delegate { SaveCode(); };
+            code.Box.KeyDown += delegate (object s, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SaveCode(); } };
+            itCode = new Item("\uE8D7", null, code);
+            made[2].Add(itCode, 4);
+            btnApk = NewButton(120);
+            btnApk.Click += delegate { OpenLink(Repo + "/releases/latest"); };
+            itApk = new Item("\uE896", null, btnApk);
+            made[2].Add(itApk, 4);
 
-            // ---- khối Nguồn: trình duyệt PC + điện thoại (bật mới hiện ô mã)
-            cPhone = new Card();
-            cPhone.Width = cw;
-            swPc = SRow(cPhone);
-            lblPcHint = Hint(cPhone);
-            swPhone = SRow(cPhone);
-            colPhone = new Collapse();
-            int iw = cw - 2 * P;
-            colPhone.Width = iw;
-            lblCode = new Label(); lblCode.ForeColor = Ui.Muted; lblCode.Font = Ui.Small; lblCode.AutoSize = false; lblCode.Size = new Size(iw, D(18));
-            inCode = new UiInput(); inCode.Size = new Size(iw - D(92), D(38));
-            btnSaveCode = new UiButton(); btnSaveCode.Primary = true; btnSaveCode.Size = new Size(D(84), D(38));
-            lblCodeHint = new Label(); lblCodeHint.ForeColor = Ui.Faint; lblCodeHint.Font = Ui.Small; lblCodeHint.AutoSize = false; lblCodeHint.Size = new Size(iw, D(34));
-            colPhone.Controls.Add(lblCode); colPhone.Controls.Add(inCode); colPhone.Controls.Add(btnSaveCode); colPhone.Controls.Add(lblCodeHint);
-            lblCode.Location = new Point(0, D(6));
-            inCode.Location = new Point(0, D(28));
-            btnSaveCode.Location = new Point(iw - D(84), D(28));
-            lblCodeHint.Location = new Point(0, D(72));
-            colPhone.Height = D(108);
-            cPhone.Controls.Add(colPhone);
-            colPhone.HeightChanging += delegate { Relayout(); };
-            body.Add(cPhone);
-
-            // ---- khối Ứng dụng
-            cApp = new Card();
-            cApp.Width = cw;
-            swStartup = SRow(cApp);
-            StackCard(cApp, new Control[] { swStartup }, 0);
-            body.Add(cApp);
-
-            // ---- nút
-            btnTest = new UiButton(); btnTest.Size = new Size((cw - D(10)) / 2, D(38));
-            btnTray = new UiButton(); btnTray.Primary = true; btnTray.Size = new Size((cw - D(10)) / 2, D(38));
-            body.Add(btnTest);
-            body.Add(btnTray);
-
-            // ---- sự kiện
-            swShare.Toggled += delegate { colShare.SetOpen(swShare.Checked, true); SaveFlags(); };
-            swMusic.Toggled += delegate { SaveFlags(); };
-            swVideo.Toggled += delegate { SaveFlags(); };
-            swGame.Toggled += delegate { SaveFlags(); };
-            swTikTok.Toggled += delegate { SaveFlags(); };
-            swSc.Toggled += delegate { SaveFlags(); };
-            swInsta.Toggled += delegate { SaveFlags(); };
-            swPaused.Toggled += delegate { SaveFlags(); };
-            swPc.Toggled += delegate { SaveFlags(); };
-            swPhone.Toggled += delegate { colPhone.SetOpen(swPhone.Checked, true); SaveFlags(); };
-            swStartup.Toggled += delegate
-            {
-                if (loading) return;
-                try { AutoStart.Set(swStartup.Checked); }
-                catch (Exception e)
-                {
-                    MessageBox.Show(this, L.T("Không ghi được cài đặt khởi động: ", "Could not change the startup setting: ") + e.Message, L.App);
-                    loading = true;
-                    try { swStartup.Checked = AutoStart.IsOn(); } catch (Exception) { }
-                    loading = false;
-                }
-            };
-            btnSaveCode.Click += delegate { SaveCode(true); };
-            inCode.Box.KeyDown += delegate (object s, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SaveCode(true); } };
-            btnTray.Click += delegate { HideToTray(); };
+            // ---- cài đặt
+            itStartup = new Item("\uE7E8", null, new UiSwitch());
+            itStartup.Sw.Toggled += delegate { SaveStartup(); };
+            made[3].Add(itStartup, 4);
+            cbLang = new UiCombo(new string[] { "Tiếng Việt", "English" });
+            cbLang.Width = D(160);
+            cbLang.Index = L.En ? 1 : 0;
+            cbLang.Changed += delegate { SaveLang(cbLang.Index == 1); };
+            itLang = new Item("\uE774", null, cbLang);
+            made[3].Add(itLang, 4);
+            btnTest = NewButton(120);
             btnTest.Click += delegate
             {
+                if (engine == null) return;
                 engine.Demo();
-                MessageBox.Show(this, L.T("Đã đặt một bài mẫu lên trạng thái Discord trong 20 giây.\nMở hồ sơ Discord của bạn để xem.",
-                                          "A test track is on your Discord status for 20 seconds.\nOpen your Discord profile to see it."),
-                    L.App, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                toast.Say(L.T("Mở hồ sơ Discord của bạn để xem bài mẫu", "Open your Discord profile to see the test track"));
             };
+            itTest = new Item("\uE724", null, btnTest);
+            made[3].Add(itTest, 4);
+            btnAbout = NewButton(120);
+            btnAbout.Text = "GitHub";
+            btnAbout.Click += delegate { OpenLink(Repo); };
+            itAbout = new Item("\uE946", null, btnAbout);
+            made[3].Add(itAbout, 4);
 
-            // ---- khay
+            // đồng hồ của bài đang hiện: chỉ chạy khi đang mở trang Trạng thái
+            clock = new System.Windows.Forms.Timer();
+            clock.Interval = 1000;
+            clock.Tick += delegate { PaintNow(); };
+
+            pages = made;
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            MinimumSize = SizeFromClientSize(new Size(Math.Min(D(680), wa.Width - D(40)), Math.Min(D(400), wa.Height - D(80))));
+            ClientSize = new Size(Math.Min(D(780), wa.Width - D(40)), Math.Min(D(560), wa.Height - D(80)));
+            ResumeLayout(false);
+            LayoutUi();
+            Go(0);
+        }
+
+        protected override void OnClientSizeChanged(EventArgs e) { base.OnClientSizeChanged(e); LayoutUi(); }
+
+        void LayoutUi()
+        {
+            if (pages == null || ClientSize.Width < D(200) || ClientSize.Height < D(100)) return;      // đang thu nhỏ
+            int side = D(84), step = D(62);
+            for (int i = 0; i < navs.Length - 1; i++) navs[i].Location = new Point(D(6), D(4) + i * step);
+            navs[navs.Length - 1].Location = new Point(D(6), ClientSize.Height - navs[0].Height - D(8));
+            host.SetBounds(side, 0, ClientSize.Width - side, ClientSize.Height);
+            // chừa mép trên và mép trái để thấy góc bo của vùng nội dung
+            foreach (Page p in pages) p.SetBounds(D(8), D(8), host.Width - D(8), host.Height - D(8));
+            toast.Place();
+        }
+
+        void Go(int k)
+        {
+            current = k;
+            for (int i = 0; i < pages.Length; i++) { navs[i].Selected = i == k; pages[i].Visible = i == k; }
+            RunClock();
+        }
+
+        void RunClock()
+        {
+            bool run = !sample && Visible && current == 0 && WindowState != FormWindowState.Minimized;
+            if (run) PaintNow();
+            clock.Enabled = run;
+        }
+
+        protected override void OnResize(EventArgs e) { base.OnResize(e); if (pages != null) RunClock(); }
+
+        void BuildTray()
+        {
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Renderer = new DarkMenu();
+            menu.Font = Ui.Body;
             menu.ShowImageMargin = true;
-            miOpen = new ToolStripMenuItem(); miOpen.Font = new Font(menu.Font, FontStyle.Bold);
+            menu.Opened += delegate { Ui.RoundMenu(menu.Handle); };
+            miOpen = new ToolStripMenuItem();
             miOpen.Click += delegate { ShowFromTray(); };
             miHide = new ToolStripMenuItem();
-            miHide.Click += delegate { swShare.Checked = !swShare.Checked; colShare.SetOpen(swShare.Checked, Visible); SaveFlags(); };
-            miMusic = new ToolStripMenuItem(); miMusic.Click += delegate { swMusic.Checked = !swMusic.Checked; SaveFlags(); };
-            miVideo = new ToolStripMenuItem(); miVideo.Click += delegate { swVideo.Checked = !swVideo.Checked; SaveFlags(); };
-            miGame = new ToolStripMenuItem(); miGame.Click += delegate { swGame.Checked = !swGame.Checked; SaveFlags(); };
-            miSc = new ToolStripMenuItem(); miSc.Click += delegate { swSc.Checked = !swSc.Checked; SaveFlags(); };
-            miTikTok = new ToolStripMenuItem(); miTikTok.Click += delegate { swTikTok.Checked = !swTikTok.Checked; SaveFlags(); };
-            miInsta = new ToolStripMenuItem(); miInsta.Click += delegate { swInsta.Checked = !swInsta.Checked; SaveFlags(); };
-            miExit = new ToolStripMenuItem(); miExit.Click += delegate { ExitApp(); };
+            miHide.Click += delegate { bool on = !hsHome.Sw.Checked; hsHome.Sw.Checked = on; hsShare.Sw.Checked = on; SaveFlags(); };
+            miMusic = TrayItem("YouTube Music", itMusic);
+            miVideo = TrayItem("YouTube", itVideo);
+            miSc = TrayItem("SoundCloud", itSc);
+            miTikTok = TrayItem("TikTok", itTikTok);
+            miInsta = TrayItem("Instagram", itInsta);
+            miGame = TrayItem("", itGame);
+            miExit = new ToolStripMenuItem();
+            miExit.Click += delegate { ExitApp(); };
             menu.Items.Add(miOpen);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(miHide);
             menu.Items.Add(miMusic);
             menu.Items.Add(miVideo);
             menu.Items.Add(miSc);
-            menu.Items.Add(miGame);
             menu.Items.Add(miTikTok);
             menu.Items.Add(miInsta);
+            menu.Items.Add(miGame);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(miExit);
+            foreach (ToolStripItem mi in menu.Items) if (mi is ToolStripMenuItem) mi.Padding = new Padding(0, D(3), 0, D(3));
 
             tray = new NotifyIcon();
             try { tray.Icon = new Icon(Icon, SystemInformation.SmallIconSize); }
@@ -3079,203 +3472,160 @@ namespace DiscordMobileStatus
             tray.ContextMenuStrip = menu;
             tray.Visible = true;
             tray.MouseClick += delegate (object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) ShowFromTray(); };
-
-            int maxH = Screen.PrimaryScreen.WorkingArea.Height - D(80);
-            ClientSize = new Size(W + Scroller.Gutter, Math.Min(D(800), maxH));
-            ResumeLayout(false);
         }
 
-        // ---- helper dựng khối
-        StatusRow Row(Control parent) { StatusRow r = new StatusRow(); r.Width = parent.Width - 2 * P; parent.Controls.Add(r); return r; }
-        SwitchRow SRow(Control parent)
+        ToolStripMenuItem TrayItem(string text, Item it)
         {
-            SwitchRow r = new SwitchRow();
-            r.Width = (parent is Collapse) ? parent.Width : parent.Width - 2 * P;
-            parent.Controls.Add(r);
-            return r;
-        }
-        Label Hint(Control parent)
-        {
-            Label l = new Label();
-            l.ForeColor = Ui.Faint; l.Font = Ui.Small; l.AutoSize = false; l.Size = new Size(parent.Width - 2 * P, D(18));
-            parent.Controls.Add(l);
-            return l;
-        }
-        Control Sep(Control parent)
-        {
-            Panel p = new Panel();
-            p.Height = 1; p.Width = parent.Width; p.BackColor = Ui.Line;
-            parent.Controls.Add(p);
-            return p;
-        }
-        static void Stack(Control parent, Control[] items, int gap)
-        {
-            int y = 0;
-            foreach (Control c in items) { c.Location = new Point(0, y); y = c.Bottom + gap; }
-            parent.Height = y;
-        }
-        static void StackCard(Card card, Control[] items, int gap)
-        {
-            int y = D(38);
-            foreach (Control c in items) { c.Location = new Point(P, y); y = c.Bottom + gap; }
-            card.Height = y + D(10);
-        }
-
-        /// <summary>Xếp lại các khối theo chiều dọc (gọi khi một phần thu gọn / mở ra).</summary>
-        void Relayout()
-        {
-            scroller.Content.SuspendLayout();
-            int gap = D(12);
-            // xếp lại các hàng trong khối (chiều cao hàng đổi theo ngôn ngữ)
-            int yy = 0;
-            foreach (Control c in shareItems) { c.Location = new Point(0, yy); yy = c.Bottom; }
-            if (!colShare.Animating) colShare.Height = colShare.Open ? colShare.Full() : 0;
-            swStartup.Location = new Point(P, D(38));
-            cApp.Height = swStartup.Bottom + D(10);
-            int y = lblSub.Bottom + D(14);
-            cStatus.Location = new Point(M, y); y += cStatus.Height + gap;
-
-            // khối Chia sẻ (Height = 0 khi thu gọn; không dùng .Visible vì cửa sổ ẩn thì mọi con đều báo false)
-            swShare.Location = new Point(P, D(38));
-            colShare.Location = new Point(P, swShare.Bottom + D(2));
-            cShare.Height = (colShare.Height > 0 ? colShare.Bottom : swShare.Bottom) + D(10);
-            cShare.Location = new Point(M, y); y += cShare.Height + gap;
-
-            // khối Nguồn
-            swPc.Location = new Point(P, D(38));
-            lblPcHint.Location = new Point(P, swPc.Bottom - D(2));
-            swPhone.Location = new Point(P, lblPcHint.Bottom + D(6));
-            colPhone.Location = new Point(P, swPhone.Bottom);
-            cPhone.Height = (colPhone.Height > 0 ? colPhone.Bottom : swPhone.Bottom) + D(10);
-            cPhone.Location = new Point(M, y); y += cPhone.Height + gap;
-
-            cApp.Location = new Point(M, y); y += cApp.Height + D(16);
-
-            btnTest.Location = new Point(M, y);
-            btnTray.Location = new Point(M + btnTest.Width + D(10), y);
-            y += btnTest.Height + M;
-            scroller.Content.ResumeLayout(true);
-            scroller.SetContentHeight(y);
+            ToolStripMenuItem mi = new ToolStripMenuItem(text);
+            mi.Click += delegate { it.Sw.Checked = !it.Sw.Checked; SaveFlags(); };
+            return mi;
         }
 
         /// <summary>Đặt toàn bộ chữ trên cửa sổ + menu khay theo ngôn ngữ đang chọn.</summary>
         void ApplyLang()
         {
-            lblSub.Text = L.T("YouTube, SoundCloud, TikTok, Instagram, game → trạng thái Discord.", "YouTube, SoundCloud, TikTok, Instagram, games → your Discord status.");
-            cStatus.Caption = L.T("Trạng thái", "Status");
-            cShare.Caption = L.T("Chia sẻ", "Sharing");
-            cPhone.Caption = L.T("Nguồn", "Sources");
-            cApp.Caption = L.T("Ứng dụng", "App");
-            rPhone.SetKey(L.T("Điện thoại", "Phone"));
-            rPc.SetKey(L.T("Máy tính", "Computer"));
-            rGame.SetKey(L.T("Game", "Game"));
-            rDiscord.SetKey("Discord");
-            rNow.SetKey(L.T("Đang hiện", "Showing"));
-            swShare.SetText(L.T("Chia sẻ lên Discord", "Share on Discord"), L.T("Tắt để ẩn hết khỏi trạng thái Discord", "Turn off to hide everything from your status"));
-            swMusic.SetText("YouTube Music", L.T("Đang nghe…", "Listening to…"));
-            swVideo.SetText("YouTube", L.T("Đang xem…", "Watching…"));
-            swGame.SetText(L.T("Game trên điện thoại", "Phone games"), L.T("Đang chơi… (cần app trên điện thoại)", "Playing… (needs the phone app)"));
-            swSc.SetText("SoundCloud", L.T("Đang nghe… (trình duyệt + điện thoại)", "Listening to… (browser + phone)"));
-            swTikTok.SetText("TikTok", L.T("Đang xem… (trình duyệt + điện thoại)", "Watching… (browser + phone)"));
-            swInsta.SetText("Instagram", L.T("Reels trên trình duyệt; app điện thoại: mọi màn hình", "Reels in the browser; phone app: any screen"));
-            swPaused.SetText(L.T("Vẫn hiện khi tạm dừng", "Show while paused"), null);
-            swPc.SetText(L.T("Trình duyệt trên máy này", "This PC's browser"), L.T("YouTube / YouTube Music trong Chrome, Edge, Cốc Cốc…", "YouTube / YouTube Music in Chrome, Edge, Brave…"));
-            lblPcHint.Text = PcMedia.Supported ? "" : L.T("Cần Windows 10 bản 1809 trở lên", "Needs Windows 10 1809 or newer");
-            lblPcHint.Height = lblPcHint.Text.Length > 0 ? D(18) : 0;
-            swPhone.SetText(L.T("Điện thoại Android", "Android phone"), L.T("Nhạc, video và game trên điện thoại", "Music, videos and games on your phone"));
-            lblCode.Text = L.T("Mã trong app Discord Mobile Status trên điện thoại", "Code shown in the Discord Mobile Status phone app");
-            btnSaveCode.Text = L.T("Lưu", "Save");
-            lblCodeHint.Text = L.T("Dạng nc-xxxx-xxxx-xxxx. Chưa có app? Tải DiscordMobileStatus.apk ở trang Releases.",
-                                   "Looks like nc-xxxx-xxxx-xxxx. No app yet? Get DiscordMobileStatus.apk from Releases.");
-            swStartup.SetText(L.T("Chạy cùng Windows", "Start with Windows"), L.T("Tự chạy ẩn dưới khay khi bật máy", "Starts hidden in the tray"));
-            btnTest.Text = L.T("Thử Discord", "Test Discord");
-            btnTray.Text = L.T("Ẩn xuống khay", "Hide to tray");
-            miOpen.Text = L.T("Mở ", "Open ") + L.App;
-            miHide.Text = L.T("Chia sẻ lên Discord", "Share on Discord");
-            miMusic.Text = "YouTube Music";
-            miVideo.Text = "YouTube";
-            miGame.Text = L.T("Game trên điện thoại", "Phone games");
-            miTikTok.Text = "TikTok";
-            miSc.Text = "SoundCloud";
-            miInsta.Text = "Instagram";
-            miExit.Text = L.T("Thoát", "Exit");
-            foreach (Control c in new Control[] { cStatus, cShare, cPhone, cApp }) c.Invalidate();
-            if (pending != null || pendingGame != null) PaintStatus();
-            Relayout();
+            string[] names = { L.T("Trạng thái", "Status"), L.T("Chia sẻ", "Sharing"), L.T("Nguồn", "Sources"), L.T("Cài đặt", "Settings") };
+            for (int i = 0; i < names.Length; i++) { navs[i].Text = names[i]; pages[i].Head = names[i]; }
+            string share = L.T("Chia sẻ lên Discord", "Share on Discord");
+            hsHome.SetText(share);
+            hsShare.SetText(share);
+            links.SetKey(0, "Discord");
+            links.SetKey(1, L.T("Máy tính", "Computer"));
+            links.SetKey(2, L.T("Điện thoại", "Phone"));
+            links.SetKey(3, "Game");
+
+            string both = L.T("Trình duyệt và điện thoại", "Browser and phone");
+            itMusic.SetText("YouTube Music", both);
+            itVideo.SetText("YouTube", both);
+            itSc.SetText("SoundCloud", both);
+            itTikTok.SetText("TikTok", both);
+            itInsta.SetText("Instagram", L.T("Trình duyệt: Reels. Điện thoại: bất cứ khi nào mở Instagram.", "Browser: Reels. Phone: whenever Instagram is open."));
+            itGame.SetText(L.T("Game trên điện thoại", "Phone games"), L.T("Cần app trên điện thoại", "Requires the phone app"));
+            itPaused.SetText(L.T("Hiện khi tạm dừng", "Show while paused"), L.T("Tối đa 5 phút", "Up to 5 minutes"));
+
+            itPc.SetText(L.T("Trình duyệt trên máy này", "Browser on this PC"),
+                PcMedia.Supported ? L.T("Chrome, Edge, Cốc Cốc, Firefox, Brave, Opera", "Chrome, Edge, Firefox, Brave, Opera")
+                                  : L.T("Cần Windows 10 bản 1809 trở lên", "Requires Windows 10 1809 or later"));
+            itPhone.SetText(L.T("Điện thoại Android", "Android phone"), L.T("Nhạc, video và game trên điện thoại", "Music, videos and games on your phone"));
+            itCode.SetText(L.T("Mã kết nối", "Pairing code"), L.T("Hiện trong app trên điện thoại", "Shown in the phone app"));
+            code.Box.AccessibleName = L.T("Mã kết nối", "Pairing code");
+            code.Save.Text = L.T("Lưu", "Save");
+            itApk.SetText(L.T("App trên điện thoại", "Phone app"), "DiscordMobileStatus.apk");
+            btnApk.Text = L.T("Tải xuống", "Download");
+
+            itStartup.SetText(L.T("Khởi động cùng Windows", "Start with Windows"), L.T("Chạy ẩn ở khay hệ thống", "Starts in the notification area"));
+            itLang.SetText(L.T("Ngôn ngữ", "Language"), "");
+            itTest.SetText(L.T("Kiểm tra Discord", "Test Discord"), L.T("Hiện một bài mẫu trong 20 giây", "Shows a test track for 20 seconds"));
+            btnTest.Text = L.T("Kiểm tra", "Test");
+            itAbout.SetText(L.App, L.T("Phiên bản ", "Version ") + Version);
+
+            if (tray != null)
+            {
+                miOpen.Text = L.T("Mở ", "Open ") + L.App;
+                miHide.Text = share;
+                miGame.Text = L.T("Game trên điện thoại", "Phone games");
+                miExit.Text = L.T("Thoát", "Exit");
+            }
+            PaintStatus();
         }
 
         // ------------------------------------------------ dữ liệu <-> giao diện
         void LoadToUi()
         {
             loading = true;
-            swShare.Checked = !cfg.Hidden;
-            swMusic.Checked = cfg.ShareMusic;
-            swVideo.Checked = cfg.ShareVideo;
-            swGame.Checked = cfg.ShareGame;
-            swTikTok.Checked = cfg.ShareTikTok;
-            swSc.Checked = cfg.ShareSoundCloud;
-            swInsta.Checked = cfg.ShareInsta;
-            swPaused.Checked = cfg.ShowPaused;
-            swPc.Checked = cfg.UsePc && PcMedia.Supported;
-            swPc.Enabled = PcMedia.Supported;
-            swPhone.Checked = cfg.UsePhone;
-            inCode.Box.Text = cfg.Channel;
-            try { swStartup.Checked = AutoStart.IsOn(); } catch (Exception) { }
-            colShare.SetOpen(swShare.Checked, false);
-            colPhone.SetOpen(swPhone.Checked, false);
-            SyncMenu();
+            hsHome.Sw.Checked = hsShare.Sw.Checked = !cfg.Hidden;
+            itMusic.Sw.Checked = cfg.ShareMusic;
+            itVideo.Sw.Checked = cfg.ShareVideo;
+            itSc.Sw.Checked = cfg.ShareSoundCloud;
+            itTikTok.Sw.Checked = cfg.ShareTikTok;
+            itInsta.Sw.Checked = cfg.ShareInsta;
+            itGame.Sw.Checked = cfg.ShareGame;
+            itPaused.Sw.Checked = cfg.ShowPaused;
+            itPc.Sw.Checked = cfg.UsePc && PcMedia.Supported;
+            itPc.Sw.Enabled = PcMedia.Supported;
+            itPhone.Sw.Checked = cfg.UsePhone;
+            code.Box.Text = cfg.Channel;
+            try { itStartup.Sw.Checked = AutoStart.IsOn(); } catch (Exception) { }
             loading = false;
-            Relayout();
+            Sync();
         }
 
-        void SyncMenu()
+        /// <summary>Menu khay, hàng bị mờ và hàng ẩn theo cấu hình hiện tại.</summary>
+        void Sync()
         {
-            miHide.Checked = !cfg.Hidden;
+            bool on = !cfg.Hidden;
+            foreach (Item it in new Item[] { itMusic, itVideo, itSc, itTikTok, itInsta, itGame, itPaused }) it.Sw.Enabled = on;
+            pages[2].Toggle(itCode, cfg.UsePhone);
+            pages[2].Toggle(itApk, cfg.UsePhone);
+            if (tray == null) return;
+            miHide.Checked = on;
             miMusic.Checked = cfg.ShareMusic;
             miVideo.Checked = cfg.ShareVideo;
             miGame.Checked = cfg.ShareGame;
             miTikTok.Checked = cfg.ShareTikTok;
             miSc.Checked = cfg.ShareSoundCloud;
             miInsta.Checked = cfg.ShareInsta;
-            miMusic.Enabled = miVideo.Enabled = miSc.Enabled = miGame.Enabled = miTikTok.Enabled = miInsta.Enabled = !cfg.Hidden;
-        }
-
-        /// <summary>Lưu mã điện thoại. Trả false nếu mã sai.</summary>
-        bool SaveCode(bool notify)
-        {
-            string ch = inCode.Box.Text.Trim();
-            if (ch.Length > 0 && !Regex.IsMatch(ch, "^[A-Za-z0-9_-]{6,64}$"))
-            {
-                Warn(L.T("Mã điện thoại chưa đúng (dạng nc-abcd-efgh-jkmn).", "The phone code looks wrong (like nc-abcd-efgh-jkmn)."), inCode.Box);
-                return false;
-            }
-            bool changed = ch != cfg.Channel;
-            cfg.Channel = ch;
-            if (!WriteConfig()) return false;
-            if (changed) engine.Reconfigure(cfg.Copy());
-            else { engine.Cfg = cfg.Copy(); engine.Poke(); }
-            if (notify) tray.ShowBalloonTip(2000, L.App, L.T("Đã lưu mã.", "Code saved."), ToolTipIcon.Info);
-            return true;
+            miMusic.Enabled = miVideo.Enabled = miSc.Enabled = miGame.Enabled = miTikTok.Enabled = miInsta.Enabled = on;
         }
 
         void SaveFlags()
         {
-            if (loading) return;
-            bool phoneChanged = cfg.UsePhone != swPhone.Checked;
-            cfg.Hidden = !swShare.Checked;
-            cfg.ShareMusic = swMusic.Checked;
-            cfg.ShareVideo = swVideo.Checked;
-            cfg.ShareGame = swGame.Checked;
-            cfg.ShareTikTok = swTikTok.Checked;
-            cfg.ShareSoundCloud = swSc.Checked;
-            cfg.ShareInsta = swInsta.Checked;
-            cfg.ShowPaused = swPaused.Checked;
-            if (PcMedia.Supported) cfg.UsePc = swPc.Checked;
-            cfg.UsePhone = swPhone.Checked;
-            SyncMenu();
+            if (loading || engine == null) return;
+            bool phoneChanged = cfg.UsePhone != itPhone.Sw.Checked;
+            cfg.Hidden = !hsHome.Sw.Checked;
+            cfg.ShareMusic = itMusic.Sw.Checked;
+            cfg.ShareVideo = itVideo.Sw.Checked;
+            cfg.ShareGame = itGame.Sw.Checked;
+            cfg.ShareTikTok = itTikTok.Sw.Checked;
+            cfg.ShareSoundCloud = itSc.Sw.Checked;
+            cfg.ShareInsta = itInsta.Sw.Checked;
+            cfg.ShowPaused = itPaused.Sw.Checked;
+            if (PcMedia.Supported) cfg.UsePc = itPc.Sw.Checked;
+            cfg.UsePhone = itPhone.Sw.Checked;
+            Sync();
             WriteConfig();
             if (phoneChanged) engine.Reconfigure(cfg.Copy());
             else { engine.Cfg = cfg.Copy(); engine.Poke(); }
+        }
+
+        void SaveCode()
+        {
+            if (engine == null) return;
+            string ch = code.Box.Text.Trim();
+            if (ch.Length > 0 && !Regex.IsMatch(ch, "^[A-Za-z0-9_-]{6,64}$"))
+            {
+                toast.Say(L.T("Mã chưa đúng. Mã có dạng nc-abcd-efgh-jkmn.", "That code is not valid. It looks like nc-abcd-efgh-jkmn."));
+                code.Box.Focus();
+                return;
+            }
+            bool changed = ch != cfg.Channel;
+            cfg.Channel = ch;
+            if (!WriteConfig()) return;
+            if (changed) engine.Reconfigure(cfg.Copy());
+            else { engine.Cfg = cfg.Copy(); engine.Poke(); }
+            toast.Say(ch.Length > 0 ? L.T("Đã lưu mã kết nối", "Pairing code saved") : L.T("Đã xoá mã kết nối", "Pairing code removed"));
+        }
+
+        void SaveLang(bool en)
+        {
+            if (engine == null || en == L.En) return;
+            L.En = en;
+            cfg.Lang = en ? "en" : "vi";
+            WriteConfig();
+            ApplyLang();
+            engine.Cfg = cfg.Copy();
+            engine.Relabel();
+        }
+
+        void SaveStartup()
+        {
+            if (loading || sample) return;
+            try { AutoStart.Set(itStartup.Sw.Checked); }
+            catch (Exception e)
+            {
+                toast.Say(L.T("Không đổi được cài đặt khởi động: ", "Could not change the startup setting: ") + e.Message);
+                try { itStartup.Sw.Checked = AutoStart.IsOn(); } catch (Exception) { }
+            }
         }
 
         bool WriteConfig()
@@ -3283,16 +3633,17 @@ namespace DiscordMobileStatus
             try { cfg.Save(); return true; }
             catch (Exception e)
             {
+                // có thể đang bấm từ menu khay, lúc cửa sổ ẩn -> dùng hộp thoại
                 MessageBox.Show(this, L.T("Không lưu được ", "Could not save ") + Config.FilePath + ":\n" + e.Message, L.App, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return false;
             }
         }
 
-        void Warn(string msg, Control focus)
+        void OpenLink(string url)
         {
-            ShowFromTray();
-            MessageBox.Show(this, msg, L.App, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            focus.Focus();
+            if (sample) return;
+            try { using (Process.Start(url)) { } }
+            catch (Exception) { toast.Say(url); }
         }
 
         // ------------------------------------------------ trạng thái (cửa sổ ẩn thì không vẽ)
@@ -3334,30 +3685,63 @@ namespace DiscordMobileStatus
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
+            if (pages == null) return;
             if (Visible) PaintStatus();
+            RunClock();
         }
 
         /// <summary>Màu chấm: xanh = đang chạy / đang hiện, xám = chờ, đỏ = lỗi / tắt.</summary>
         static Color Tone(string s)
         {
-            if (string.IsNullOrEmpty(s) || s == "—") return Ui.Faint;
+            if (string.IsNullOrEmpty(s) || s == "—") return Ui.T4;
             string l = s.ToLowerInvariant();
-            if (l.Contains("lỗi") || l.Contains("error") || l.Contains("mất kết nối") || l.Contains("disconnected") || l.Contains("chưa mở") || l.Contains("not open")
+            if (l.Contains("lỗi") || l.Contains("error") || l.Contains("cannot") || l.Contains("mất kết nối") || l.Contains("disconnected") || l.Contains("chưa mở") || l.Contains("not open")
                 || l.Contains("từ chối") || l.Contains("rejected")) return Ui.Red;
+            if (l.StartsWith("không ") || l.StartsWith("not ") || l.StartsWith("nothing")) return Ui.T4;
             if (l.Contains("đang nghe") || l.Contains("đang xem") || l.Contains("đang chơi") || l.Contains("đang phát") || l.Contains("listening")
                 || l.Contains("watching") || l.Contains("playing") || l.Contains("đã nối") || l.Contains("connected") || l.Contains("đã kết nối")) return Ui.Green;
-            return Ui.Faint;
+            return Ui.T4;
         }
 
         void PaintStatus()
         {
-            if (pendingGame != null) rGame.SetValue(pendingGame, Tone(pendingGame));
+            if (pendingGame != null) links.SetValue(3, pendingGame, Tone(pendingGame));
             string[] p = pending;
-            if (p == null) return;
-            rPhone.SetValue(p[0], Tone(p[0]));
-            rPc.SetValue(p[1], Tone(p[1]));
-            rDiscord.SetValue(p[2], Tone(p[2]));
-            rNow.SetValue(p[3], Tone(p[3]));
+            if (p != null)
+            {
+                links.SetValue(0, p[2], Tone(p[2]));
+                links.SetValue(1, p[1], Tone(p[1]));
+                links.SetValue(2, p[0], Tone(p[0]));
+            }
+            PaintNow();
+        }
+
+        /// <summary>Hai thẻ lớn: đúng thứ đang nằm trên hồ sơ Discord lúc này.</summary>
+        void PaintNow()
+        {
+            Track t = engine != null ? engine.Shown : sample ? SampleTrack() : null;
+            GameTrack g = engine != null ? engine.ShownGame : sample ? SampleGame() : null;
+            if (t != null)
+            {
+                string app = Track.AppName(t.App);
+                bool music = t.App == "ytmusic" || t.App == "soundcloud";
+                string kind = !t.Playing ? L.T("Tạm dừng · ", "Paused · ") + app : (music ? L.T("Đang nghe ", "Listening to ") : L.T("Đang xem ", "Watching ")) + app;
+                bool phoneSocial = t.Source == "phone-social";
+                string title = phoneSocial ? L.T("Lướt ", "Scrolling ") + app : t.Title;
+                string sub = phoneSocial ? L.OnMobile() : t.Artist;
+                nowCard.Show(Ui.Logo(t.App), kind, title, sub, t.Playing ? t.StartMs : 0, t.IsSocial ? 0 : t.DurationMs);
+            }
+            else if (cfg.Hidden)
+                nowCard.Show(null, "", L.T("Đang tắt chia sẻ", "Sharing is off"), L.T("Bạn bè không thấy gì trên Discord", "Friends see nothing on Discord"), 0, 0);
+            else if (pending != null && pending[2].StartsWith(L.NoDiscord()))
+                nowCard.Show(null, "", L.NoDiscord(), L.T("Mở app Discord trên máy tính này", "Open the Discord app on this PC"), 0, 0);
+            else
+            {
+                string s = pending == null ? "" : pending[3];
+                nowCard.Show(null, "", s.Length > 0 ? s : L.Nothing(), L.T("Phát nhạc hoặc video để hiện lên Discord", "Play music or a video to show it on Discord"), 0, 0);
+            }
+            if (g != null) gameCard.Show(Ui.Logo("game"), L.T("Đang chơi", "Playing"), g.Name, L.OnMobile(), g.StartMs, 0);
+            pages[0].Toggle(gameCard, g != null);
         }
 
         // ------------------------------------------------ khay
@@ -3397,8 +3781,7 @@ namespace DiscordMobileStatus
             if (cfg.Balloon)
             {
                 tray.ShowBalloonTip(4000, L.App + L.T(" vẫn đang chạy", " is still running"),
-                    L.T("App chạy ẩn dưới khay hệ thống. Muốn tắt hẳn: chuột phải biểu tượng › Thoát.",
-                        "It keeps running in the system tray. To quit: right-click the icon › Exit."), ToolTipIcon.Info);
+                    L.T("Muốn tắt hẳn: chuột phải vào biểu tượng, chọn Thoát.", "To quit, right-click the icon and choose Exit."), ToolTipIcon.Info);
                 cfg.Balloon = false;
                 try { cfg.Save(); } catch (Exception) { }
             }
@@ -3406,6 +3789,7 @@ namespace DiscordMobileStatus
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            if (sample) { base.OnFormClosing(e); return; }
             if (!exiting && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;        // bấm X -> xuống khay, không tắt
@@ -3431,10 +3815,76 @@ namespace DiscordMobileStatus
             if (shutDown) return;
             shutDown = true;
             Log.W("Thoát Discord Mobile Status");
+            clock.Stop();
             try { Application.RemoveMessageFilter(this); } catch (Exception) { }
             try { engine.Stop(); } catch (Exception) { }
             tray.Visible = false;
             tray.Dispose();
+        }
+
+        // ------------------------------------------------ chụp ảnh giao diện cho README: DiscordMobileStatus.exe --chup docs
+        static Track SampleTrack()
+        {
+            Track t = new Track();
+            t.Title = L.T("Đêm thành phố", "City Night");
+            t.Artist = L.T("Bài mẫu", "Sample track");
+            t.Playing = true;
+            t.DurationMs = 248000;
+            t.StartMs = U.NowMs() - 83000;
+            return t;
+        }
+
+        static GameTrack SampleGame()
+        {
+            GameTrack g = new GameTrack();
+            g.Name = L.T("Liên Quân Mobile", "Arena of Valor");
+            g.StartMs = U.NowMs() - 1394000;
+            return g;
+        }
+
+        [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+        [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+        [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
+
+        public static void Shoot(string dir)
+        {
+            Directory.CreateDirectory(dir);
+            string[] names = { "status", "sharing", "sources", "settings" };
+            foreach (string lang in new string[] { "vi", "en" })
+                using (MainForm f = new MainForm(lang))
+                {
+                    f.StartPosition = FormStartPosition.Manual;
+                    f.ShowInTaskbar = false;
+                    f.Location = new Point(SystemInformation.VirtualScreen.Right + 200, 0);      // ngoài màn hình
+                    f.Show();
+                    for (int i = 0; i < names.Length; i++)
+                    {
+                        f.Go(i);
+                        f.Refresh();
+                        for (int k = 0; k < 12; k++) { Application.DoEvents(); Thread.Sleep(25); }
+                        f.Snap(Path.Combine(dir, names[i] + "-" + lang + ".png"));
+                    }
+                }
+        }
+
+        void Snap(string file)
+        {
+            RECT w, v;
+            GetWindowRect(Handle, out w);
+            if (DwmGetWindowAttribute(Handle, 9, out v, 16) != 0) v = w;          // khung thấy được, bỏ viền ẩn để kéo cỡ cửa sổ
+            using (Bitmap all = new Bitmap(w.R - w.L, w.B - w.T, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+            {
+                using (Graphics g = Graphics.FromImage(all))
+                {
+                    IntPtr dc = g.GetHdc();
+                    PrintWindow(Handle, dc, 2);
+                    g.ReleaseHdc(dc);
+                }
+                Rectangle r = new Rectangle(v.L - w.L, v.T - w.T, v.R - v.L, v.B - v.T);
+                r.Intersect(new Rectangle(0, 0, all.Width, all.Height));
+                using (Bitmap cut = all.Clone(r, all.PixelFormat)) cut.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+            }
         }
     }
 }

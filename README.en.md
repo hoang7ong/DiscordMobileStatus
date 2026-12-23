@@ -11,6 +11,10 @@ LISTENING TO YOUTUBE MUSIC       PLAYING
          ━━━━━○──── 1:23 / 4:08          ⏱ 23:14
 ```
 
+![Status page](docs/status-en.png)
+
+<sub>Screenshots use sample data. More: [Sharing](docs/sharing-en.png) · [Sources](docs/sources-en.png) · [Settings](docs/settings-en.png)</sub>
+
 ## Features
 
 | | PC | Phone | Default |
@@ -44,13 +48,13 @@ Download `DiscordMobileStatus.exe` (PC) and `DiscordMobileStatus.apk` (phone, op
 1. Double-click `DiscordMobileStatus.exe` (no install). If Windows warns you, click **More info › Run anyway**.
 2. Open the Discord **desktop app** and play something in your browser. Done.
 
-Clicking **X** hides it to the tray. Right-click the tray icon for quick toggles or **Exit**. Turn on **Start with Windows** to have it start with your PC.
+Clicking **X** hides it to the tray. Right-click the tray icon for quick toggles or **Exit**. Turn on **Settings › Start with Windows** to have it start with your PC.
 
 **Android phone** (to share what you listen to / play on the phone)
 
 1. Install the APK. If Play Protect blocks it: Play Store › your avatar › Play Protect › ⚙ › temporarily turn off **Scan apps**, install, turn it back on.
 2. Open the app and grant the 2 permissions using its buttons: **Notification access** (music / video) and **Usage access** (games, TikTok, Instagram). Also tap **Disable battery optimization**.
-3. On the PC: **Sources** block › turn on **Android phone** › paste the **code** shown in the phone app › **Save**.
+3. On the PC: **Sources** page › turn on **Android phone** › paste the **pairing code** shown in the phone app › **Save**.
 
 > The status only shows while Discord is open on your PC — that's a Discord limitation.
 
@@ -58,8 +62,8 @@ Clicking **X** hides it to the tray. Right-click the tray icon for quick toggles
 
 | Problem | Fix |
 |---|---|
-| Nothing shows on Discord | Use the Discord **desktop app** (not the web version) and turn on Settings › Activity Privacy › **Share your detected activities**. Check the status lines in the app window. |
-| TikTok / Instagram don't show | Both are **off by default** — turn them on in the Sharing block (PC and phone). |
+| Nothing shows on Discord | Use the Discord **desktop app** (not the web version) and turn on Settings › Activity Privacy › **Share your detected activities**. Check the **Status** page in the app. |
+| TikTok / Instagram don't show | Both are **off by default** — turn them on on the Sharing page (PC and phone). |
 | Permission switch greyed out (Android 13+) | Settings › Apps › Discord Mobile Status › **⋮** › **Allow restricted settings**. |
 | Stops after the screen is locked a while | Disable battery optimization and allow **Autostart** for the app (Xiaomi, Oppo, Samsung). |
 | Still shows after leaving a game | Wait about 30 seconds. |

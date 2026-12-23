@@ -11,6 +11,10 @@ Hiện bạn đang **nghe, xem, lướt hay chơi gì** lên trạng thái Disco
            ━━━━━○──── 1:23 / 4:08         ⏱ 23:14
 ```
 
+![Trang Trạng thái](docs/status-vi.png)
+
+<sub>Ảnh dùng dữ liệu mẫu. Xem thêm: [Chia sẻ](docs/sharing-vi.png) · [Nguồn](docs/sources-vi.png) · [Cài đặt](docs/settings-vi.png)</sub>
+
 ## Tính năng
 
 | | Máy tính | Điện thoại | Mặc định |
@@ -44,13 +48,13 @@ Tải `DiscordMobileStatus.exe` (máy tính) và `DiscordMobileStatus.apk` (đi�
 1. Bấm đúp `DiscordMobileStatus.exe` (không cần cài). Windows cảnh báo thì bấm **More info › Run anyway**.
 2. Mở Discord **app trên máy tính**, phát một bài trên trình duyệt. Xong.
 
-Bấm **X** là app ẩn xuống khay. Chuột phải biểu tượng ở khay để bật/tắt nhanh hoặc **Thoát**. Bật **Chạy cùng Windows** nếu muốn tự chạy khi mở máy.
+Bấm **X** là app ẩn xuống khay. Chuột phải biểu tượng ở khay để bật/tắt nhanh hoặc **Thoát**. Bật **Cài đặt › Khởi động cùng Windows** nếu muốn tự chạy khi mở máy.
 
 **Điện thoại Android** (để chia sẻ những gì bạn nghe / chơi trên điện thoại)
 
 1. Cài APK. Play Protect chặn thì: Play Store › ảnh đại diện › Play Protect › ⚙ › tạm tắt **Quét ứng dụng**, cài xong bật lại.
 2. Mở app, cấp 2 quyền theo nút trong app: **Truy cập thông báo** (nhạc / video) và **Truy cập dữ liệu sử dụng** (game, TikTok, Instagram). Bấm thêm **Không tối ưu pin**.
-3. Trên máy tính: khối **Nguồn** › bật **Điện thoại Android** › dán **mã** hiện trong app điện thoại › **Lưu**.
+3. Trên máy tính: trang **Nguồn** › bật **Điện thoại Android** › dán **mã kết nối** hiện trong app điện thoại › **Lưu**.
 
 > Trạng thái chỉ hiện khi máy tính đang mở Discord — đây là giới hạn của Discord.
 
@@ -58,8 +62,8 @@ Bấm **X** là app ẩn xuống khay. Chuột phải biểu tượng ở khay �
 
 | Hiện tượng | Làm gì |
 |---|---|
-| Discord không hiện gì | Dùng Discord **app máy tính** (không phải bản web) và bật Cài đặt › Quyền riêng tư hoạt động › **Hiển thị hoạt động hiện tại**. Xem các dòng trạng thái trong cửa sổ app. |
-| TikTok / Instagram không hiện | Hai mục này **tắt sẵn** — bật trong khối Chia sẻ (cả máy tính lẫn điện thoại). |
+| Discord không hiện gì | Dùng Discord **app máy tính** (không phải bản web) và bật Cài đặt › Quyền riêng tư hoạt động › **Hiển thị hoạt động hiện tại**. Xem trang **Trạng thái** trong app. |
+| TikTok / Instagram không hiện | Hai mục này **tắt sẵn** — bật ở trang Chia sẻ (cả máy tính lẫn điện thoại). |
 | Công tắc quyền bị mờ (Android 13+) | Cài đặt › Ứng dụng › Discord Mobile Status › **⋮** › **Cho phép cài đặt bị hạn chế**. |
 | Khóa màn hình một lúc thì ngừng | Tắt tối ưu pin, bật **Tự khởi chạy** cho app (Xiaomi, Oppo, Samsung). |
 | Thoát game vẫn còn hiện | Đợi khoảng 30 giây. |

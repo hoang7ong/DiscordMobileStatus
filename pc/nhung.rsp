@@ -1,0 +1,7 @@
+# logo nhung vao exe, dung chung cho BUILD_EXE.bat va phat_hanh.ps1
+/resource:"pc\logo\ytmusic.png",logo.ytmusic
+/resource:"pc\logo\youtube.png",logo.youtube
+/resource:"pc\logo\soundcloud.png",logo.soundcloud
+/resource:"pc\logo\tiktok.png",logo.tiktok
+/resource:"pc\logo\instagram.png",logo.instagram
+/resource:"pc\logo\game.png",logo.game

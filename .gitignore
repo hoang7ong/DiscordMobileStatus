@@ -11,3 +11,4 @@ DiscordMobileStatus.log*
 *.idsig
 PHAT_HANH.bat
 tools/
+build-log.txt
